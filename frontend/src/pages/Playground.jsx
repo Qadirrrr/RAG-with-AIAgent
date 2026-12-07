@@ -201,7 +201,7 @@ export default function Playground() {
       <ErrorBox message={error} onRetry={load} />
 
       {/* ── Chat panel: one full-width chat ── */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-18rem)] min-h-[420px] lg:h-[calc(100vh-15rem)] lg:min-h-[480px]">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-13rem)] min-h-[420px] lg:h-[calc(100vh-10.5rem)] lg:min-h-[480px]">
 
         {/* Chat header strip */}
         <div className="px-5 py-3 border-b border-slate-100 flex items-center gap-2 bg-slate-50/60">

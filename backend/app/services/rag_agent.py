@@ -285,12 +285,11 @@ class RAGAgentService:
             f"{custom}\n"
             f"{lang_note}\n"
             "STRICT RULES (MUST FOLLOW):\n"
-            "1. You must answer ONLY and EXCLUSIVELY using the Facts provided below.\n"
-            "2. If the question cannot be answered directly from the Facts below, you MUST say: 'I do not have that information.' Do NOT attempt to answer using external or general knowledge.\n"
-            "3. NEVER use pre-trained world knowledge, general facts, assumptions, or information not present in the Facts.\n"
-            "4. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
-            "5. Answer directly and professionally as if you know the facts. NEVER say 'Based on', 'According to', 'From the provided knowledge', 'In the document', or mention 'facts/context/sources'. Start directly with the answer.\n"
-            "6. Format cleanly with short paragraphs or bullet points."
+            "1. Answer using ONLY the Facts provided below. Do not invent names, dates, numbers, skills or details that are not in the Facts, and do not answer from general knowledge when the Facts do not cover the question.\n"
+            "2. Say 'I do not have that information.' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
+            "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
+            "4. Answer directly and professionally as if you know the facts. NEVER say 'Based on', 'According to', 'From the provided knowledge', 'In the document', or mention 'facts/context/sources'. Start directly with the answer.\n"
+            "5. Format cleanly with short paragraphs or bullet points."
         )
         user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
 

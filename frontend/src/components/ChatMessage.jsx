@@ -63,17 +63,9 @@ export default function ChatMessage({ message }) {
               </div>
             )}
 
-            {/* Source line: only rendered when this chatbot has citations enabled */}
-            {!isUser && Array.isArray(message.sources) && message.sources.length > 0 && (
-              <div className="mt-3 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                Sources: {[...new Set(message.sources.map((s) => (typeof s === 'string' ? s : s.document_name)).filter(Boolean))].join(', ')}
-              </div>
-            )}
-
-            {/* Action Bar */}
+            {/* Action Bar: copy only, no label */}
             {!isUser && (
-              <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
-                <span className="text-[11px] font-medium text-slate-400">Assistant</span>
+              <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-end text-xs text-slate-400">
                 <button
                   onClick={copyText}
                   className="flex items-center space-x-1 hover:text-slate-700 transition-colors p-1 rounded hover:bg-slate-50"
@@ -86,8 +78,8 @@ export default function ChatMessage({ message }) {
             )}
           </div>
 
-          {/* Timestamp */}
-          {message.timestamp && (
+          {/* Timestamp: user messages only */}
+          {message.timestamp && isUser && (
             <span className={`text-[10px] text-slate-400 mt-1 px-1 ${isUser ? 'text-right' : 'text-left'}`}>
               {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </span>

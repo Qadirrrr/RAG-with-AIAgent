@@ -50,7 +50,7 @@ function Shell() {
         />
         {/* Playground uses the full available width (no centered max-width),
             other pages keep the centered reading width. */}
-        <main className={`flex-1 w-full ${isPlayground ? 'px-4 md:px-6 py-4' : 'p-4 sm:p-8 max-w-7xl mx-auto'}`}>
+        <main className={`flex-1 w-full ${isPlayground ? 'px-4 md:px-6 pt-4 pb-2' : 'p-4 sm:p-8 max-w-7xl mx-auto'}`}>
           <Routes>
             <Route path="/" element={<Agents />} />
             <Route path="/agents" element={<Agents />} />
