@@ -263,6 +263,19 @@ class ConversationOut(BaseModel):
     messages: List[MessageOut] = []
 
 
+class ConversationListOut(BaseModel):
+    """One row of the conversation list: no message bodies, just summary."""
+    id: str
+    agent_id: str
+    workspace_id: str
+    title: str
+    channel: str
+    message_count: int = 0
+    first_message: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
 class PlanOut(BaseModel):
     id: str
     name: str

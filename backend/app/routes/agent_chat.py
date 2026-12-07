@@ -6,13 +6,14 @@ language, provider and model, searching only that agent's collection.
 import hashlib
 import json
 from datetime import datetime, timezone
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.db import Agent, ApiKey, Conversation, Message, Subscription, UsageEvent, ensure_free_subscription, get_db
 from app.deps import get_current_user, get_workspace_or_404
-from app.models.schemas import PublicChatRequest, TenantChatRequest, TenantChatResponse, WidgetConfigOut
+from app.models.schemas import ConversationListOut, ConversationOut, DocumentSource, MessageOut, PublicChatRequest, TenantChatRequest, TenantChatResponse, WidgetConfigOut
 from app.services.rag_agent import rag_agent_service
 
 tenant_router = APIRouter(prefix="/api/workspaces", tags=["tenant-chat"])
@@ -93,6 +94,88 @@ async def tenant_chat(workspace_id: str, agent_id: str, payload: TenantChatReque
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
     sub = ensure_free_subscription(db, ws.id)
     return await _run_chat(db, agent, ws.id, sub, payload.message, payload.conversation_id, payload.channel or "playground")
+
+
+def _get_agent_in_workspace(db: Session, ws, agent_id: str) -> Agent:
+    """Agent scoped to this workspace, or 404 (never leaks another workspace's agent)."""
+    agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == ws.id).first()
+    if not agent:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    return agent
+
+
+def _get_conversation_in_agent(db: Session, ws, agent: Agent, conversation_id: str) -> Conversation:
+    """Conversation scoped to this workspace and agent, or 404."""
+    conv = db.query(Conversation).filter(
+        Conversation.id == conversation_id,
+        Conversation.agent_id == agent.id,
+        Conversation.workspace_id == ws.id).first()
+    if not conv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
+    return conv
+
+
+@tenant_router.get("/{workspace_id}/agents/{agent_id}/conversations", response_model=List[ConversationListOut])
+def list_conversations(workspace_id: str, agent_id: str,
+                       user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Conversations of this agent, newest first, with message count and first user message."""
+    ws = get_workspace_or_404(workspace_id, user, db)
+    agent = _get_agent_in_workspace(db, ws, agent_id)
+    convs = db.query(Conversation).filter(
+        Conversation.agent_id == agent.id, Conversation.workspace_id == ws.id).order_by(
+        Conversation.created_at.desc()).all()
+    items = []
+    for conv in convs:
+        count = db.query(Message).filter(Message.conversation_id == conv.id).count()
+        first = db.query(Message).filter(
+            Message.conversation_id == conv.id, Message.role == "user").order_by(
+            Message.created_at.asc()).first()
+        last = db.query(Message).filter(Message.conversation_id == conv.id).order_by(
+            Message.created_at.desc()).first()
+        items.append(ConversationListOut(
+            id=conv.id, agent_id=conv.agent_id, workspace_id=conv.workspace_id,
+            title=conv.title or (first.content[:60] if first else ""),
+            channel=conv.channel, message_count=count,
+            first_message=(first.content[:200] if first else None),
+            created_at=conv.created_at,
+            updated_at=(last.created_at if last else conv.created_at)))
+    return items
+
+
+@tenant_router.get("/{workspace_id}/agents/{agent_id}/conversations/{conversation_id}", response_model=ConversationOut)
+def get_conversation(workspace_id: str, agent_id: str, conversation_id: str,
+                     user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """One conversation with its messages in chronological order."""
+    ws = get_workspace_or_404(workspace_id, user, db)
+    agent = _get_agent_in_workspace(db, ws, agent_id)
+    conv = _get_conversation_in_agent(db, ws, agent, conversation_id)
+    rows = db.query(Message).filter(Message.conversation_id == conv.id).order_by(
+        Message.created_at.asc()).all()
+    out_messages = []
+    for m in rows:
+        sources = []
+        if m.role == "assistant" and m.sources:
+            try:
+                sources = [DocumentSource(**s) for s in json.loads(m.sources)]
+            except Exception:
+                sources = []
+        out_messages.append(MessageOut(
+            id=m.id, role=m.role, content=m.content, sources=sources, created_at=m.created_at))
+    return ConversationOut(
+        id=conv.id, agent_id=conv.agent_id, workspace_id=conv.workspace_id,
+        title=conv.title, channel=conv.channel, created_at=conv.created_at, messages=out_messages)
+
+
+@tenant_router.delete("/{workspace_id}/agents/{agent_id}/conversations/{conversation_id}")
+def delete_conversation(workspace_id: str, agent_id: str, conversation_id: str,
+                        user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Delete a conversation and its messages (cascade). 404 if not in this workspace+agent."""
+    ws = get_workspace_or_404(workspace_id, user, db)
+    agent = _get_agent_in_workspace(db, ws, agent_id)
+    conv = _get_conversation_in_agent(db, ws, agent, conversation_id)
+    db.delete(conv)
+    db.commit()
+    return {"ok": True}
 
 
 def _api_key_or_401(db: Session, request: Request) -> ApiKey:

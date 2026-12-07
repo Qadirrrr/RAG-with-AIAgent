@@ -8,7 +8,6 @@ import Knowledge from './pages/Knowledge';
 import Integrations from './pages/Integrations';
 import Settings from './pages/Settings';
 import Profile from './pages/Profile';
-import apiService from './services/api';
 import { AuthProvider } from './context/AuthContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
 
@@ -23,32 +22,19 @@ const routeTitles = {
 function Shell() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [isOnline, setIsOnline] = useState(false);
   const location = useLocation();
   const prevIsPlaygroundRef = useRef(null);
+  const isPlayground = location.pathname.includes('/playground');
 
   // Auto-collapse the sidebar on the Agent Playground, auto-expand elsewhere.
   // The rule only runs when the playground-ness of the route changes (or on
   // first load), so a manual toggle is not overridden until the next route change.
   useEffect(() => {
-    const isPlayground = location.pathname.includes('/playground');
     if (prevIsPlaygroundRef.current === null || prevIsPlaygroundRef.current !== isPlayground) {
       setSidebarCollapsed(isPlayground);
     }
     prevIsPlaygroundRef.current = isPlayground;
-  }, [location.pathname]);
-
-  useEffect(() => {
-    const checkHealth = async () => {
-      try {
-        const data = await apiService.getHealth();
-        setIsOnline(data?.status === 'healthy');
-      } catch { setIsOnline(false); }
-    };
-    checkHealth();
-    const interval = setInterval(checkHealth, 15000);
-    return () => clearInterval(interval);
-  }, []);
+  }, [location.pathname, isPlayground]);
 
   const title = routeTitles[location.pathname] || (location.pathname.startsWith('/agents/') && location.pathname.includes('/playground') ? 'Agent Playground' : location.pathname.includes('/knowledge') ? 'Knowledge Base' : 'RAG AI Agent');
 
@@ -61,9 +47,10 @@ function Shell() {
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
           onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
           collapsed={sidebarCollapsed}
-          isOnline={isOnline}
         />
-        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+        {/* Playground uses the full available width (no centered max-width),
+            other pages keep the centered reading width. */}
+        <main className={`flex-1 w-full ${isPlayground ? 'px-4 md:px-6 py-4' : 'p-4 sm:p-8 max-w-7xl mx-auto'}`}>
           <Routes>
             <Route path="/" element={<Agents />} />
             <Route path="/agents" element={<Agents />} />

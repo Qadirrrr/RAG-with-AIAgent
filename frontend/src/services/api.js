@@ -101,11 +101,11 @@ export const apiService = {
   addAgentDocumentUrl: async (ws, agentId, url, type) => (await apiClient.post(`/api/workspaces/${ws}/agents/${agentId}/documents/url`, { url, type: type || 'url' })).data,
   deleteAgentDocument: async (ws, agentId, docId) => (await apiClient.delete(`/api/workspaces/${ws}/agents/${agentId}/documents/${docId}`)).data,
 
-  // Agent chat and conversations
+  // Agent chat and conversations (agent-scoped)
   chatWithAgent: async (ws, agentId, payload) => (await apiClient.post(`/api/workspaces/${ws}/agents/${agentId}/chat`, payload)).data,
-  getConversations: async (ws) => normalizeList((await apiClient.get(`/api/workspaces/${ws}/conversations`)).data, ['conversations']),
-  getConversation: async (ws, id) => (await apiClient.get(`/api/workspaces/${ws}/conversations/${id}`)).data,
-  deleteConversation: async (ws, id) => (await apiClient.delete(`/api/workspaces/${ws}/conversations/${id}`)).data,
+  getConversations: async (ws, agentId) => normalizeList((await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/conversations`)).data, ['conversations']),
+  getConversation: async (ws, agentId, id) => (await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/conversations/${id}`)).data,
+  deleteConversation: async (ws, agentId, id) => (await apiClient.delete(`/api/workspaces/${ws}/agents/${agentId}/conversations/${id}`)).data,
 
   // API keys
   getApiKeys: async (ws, agentId) => normalizeList((await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/api-keys`)).data, ['api_keys', 'keys']),

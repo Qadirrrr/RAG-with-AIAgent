@@ -26,6 +26,45 @@
   var open = false;
   var messages = [{ role: 'assistant', content: config.welcomeMessage }];
 
+  // Conversation + message history survive a page reload. Keys are per
+  // agent key (hashed, the key itself is never stored) so embeds of
+  // different chatbots never share a thread.
+  function keyHash(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) & 0xffffffff;
+    return (h >>> 0).toString(36);
+  }
+  var storeSuffix = keyHash(agentKey);
+  var CONV_KEY = 'rag_widget_conv_' + storeSuffix;
+  var MSGS_KEY = 'rag_widget_msgs_' + storeSuffix;
+
+  function storeGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+  function storeSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ } }
+  function storeDel(k) { try { window.localStorage.removeItem(k); } catch (e) { /* storage unavailable */ } }
+
+  var conversationId = storeGet(CONV_KEY) || null;
+
+  function saveMessages() {
+    storeSet(MSGS_KEY, JSON.stringify(messages.slice(-50)));
+  }
+
+  function restoreMessages() {
+    var raw = storeGet(MSGS_KEY);
+    if (!raw) return;
+    try {
+      var saved = JSON.parse(raw);
+      if (Array.isArray(saved)) {
+        var clean = saved.filter(function (m) {
+          return m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string';
+        }).slice(-50);
+        // Drop a stale "Thinking..." placeholder left by a closed page.
+        if (clean.length > 0 && clean[clean.length - 1].content === 'Thinking...') clean.pop();
+        if (clean.length > 0) messages = clean;
+      }
+    } catch (e) { /* corrupt saved history: start fresh */ }
+  }
+  restoreMessages();
+
   var css = [
     '#rag-widget-btn{position:fixed;bottom:20px;right:20px;width:56px;height:56px;border-radius:50%;background:#0F766E;color:#fff;border:none;cursor:pointer;font-size:24px;z-index:9999;box-shadow:0 8px 24px rgba(15,118,110,.4);padding:0;overflow:hidden;display:flex;align-items:center;justify-content:center}',
     '#rag-widget-btn img{width:100%;height:100%;object-fit:cover;display:block}',
@@ -94,6 +133,7 @@
       body.appendChild(d);
     });
     body.scrollTop = body.scrollHeight;
+    saveMessages();
   }
 
   function applyConfig(data) {
@@ -144,6 +184,30 @@
     setLauncherIcon();
   });
 
+  function postChat(text, convId, retried, onDone) {
+    fetch(apiUrl + '/api/public/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Agent-Key': agentKey },
+      body: JSON.stringify({ message: text, conversation_id: convId || undefined })
+    })
+      .then(function (r) {
+        if (r.status === 404 && convId && !retried) {
+          // Stored conversation is gone server-side: forget it and start fresh.
+          conversationId = null;
+          storeDel(CONV_KEY);
+          postChat(text, null, true, onDone);
+          return null;
+        }
+        return r.json().then(function (data) { return { status: r.status, data: data }; });
+      })
+      .then(function (res) {
+        if (res) onDone(res);
+      })
+      .catch(function () {
+        onDone({ status: 0, data: null });
+      });
+  }
+
   panel.querySelector('#rag-widget-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var input = panel.querySelector('#rag-widget-input');
@@ -153,19 +217,17 @@
     messages.push({ role: 'user', content: text });
     messages.push({ role: 'assistant', content: 'Thinking...' });
     render();
-    fetch(apiUrl + '/api/public/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Agent-Key': agentKey },
-      body: JSON.stringify({ message: text })
-    })
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        messages[messages.length - 1] = { role: 'assistant', content: data.response || data.answer || 'Sorry, I could not answer that.' };
-        render();
-      })
-      .catch(function () {
+    postChat(text, conversationId, false, function (res) {
+      if (res.status === 200 && res.data && res.data.conversation_id) {
+        conversationId = res.data.conversation_id;
+        storeSet(CONV_KEY, conversationId);
+      }
+      if (res.data) {
+        messages[messages.length - 1] = { role: 'assistant', content: res.data.response || res.data.answer || 'Sorry, I could not answer that.' };
+      } else {
         messages[messages.length - 1] = { role: 'assistant', content: 'Sorry, the agent is unavailable right now. Please try again later.' };
-        render();
-      });
+      }
+      render();
+    });
   });
 })();

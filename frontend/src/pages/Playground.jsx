@@ -18,8 +18,22 @@ export default function Playground() {
   const [loading, setLoading]            = useState(true);
   const [sending, setSending]            = useState(false);
   const [error, setError]                = useState(null);
+  const [convError, setConvError]        = useState(null);
   const [deleteTarget, setDeleteTarget]  = useState(null);
   const endRef = useRef(null);
+
+  // Active conversation id is remembered per agent so a closed chat reopens
+  // where the user left off.
+  const convStorageKey = `rag_active_conv_${agentId}`;
+  const persistActiveConv = (id) => {
+    try {
+      if (id) localStorage.setItem(convStorageKey, String(id));
+      else localStorage.removeItem(convStorageKey);
+    } catch (_) { /* storage unavailable: history still works in-memory */ }
+  };
+  const readStoredConvId = () => {
+    try { return localStorage.getItem(convStorageKey); } catch (_) { return null; }
+  };
 
   // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -34,19 +48,20 @@ export default function Playground() {
 
   // ─── load agent + conversations ─────────────────────────────────────────────
 
-  const loadConversations = useCallback(async (currentAgent) => {
-    if (!selectedId) return;
+  const loadConversations = useCallback(async () => {
+    if (!selectedId) return [];
     try {
-      const raw = await apiService.getConversations(selectedId);
-      // Keep only conversations belonging to this agent
-      const list = raw.filter(
-        (c) => !c.agent_id || String(c.agent_id) === String(agentId)
-      );
-      // Sort newest first
+      const raw = await apiService.getConversations(selectedId, agentId);
+      // Backend already returns this agent's conversations, newest first.
+      const list = Array.isArray(raw) ? raw : [];
       list.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
       setConversations(list);
-    } catch (_) {
-      // Silently ignore – conversations panel is non-critical
+      setConvError(null);
+      return list;
+    } catch (err) {
+      // Show a small note instead of failing silently: the panel stays usable.
+      setConvError(apiError(err, 'Could not load previous conversations.'));
+      return [];
     }
   }, [selectedId, agentId]);
 
@@ -58,8 +73,20 @@ export default function Playground() {
       const agentData = await apiService.getAgent(selectedId, agentId);
       const a = agentData.agent || agentData;
       setAgent(a);
-      setMessages([makeGreeting(a)]);
-      await loadConversations(a);
+      const list = await loadConversations();
+      // Restore the conversation this agent had open, else the newest one.
+      // Greeting only when there is genuinely no conversation to reopen.
+      const storedId = readStoredConvId();
+      const stored = storedId && list.find((c) => String(c.id) === String(storedId));
+      if (stored) {
+        await openConversation(stored, a);
+      } else if (list.length > 0) {
+        await openConversation(list[0], a);
+      } else {
+        setActiveConvId(null);
+        persistActiveConv(null);
+        setMessages([makeGreeting(a)]);
+      }
     } catch (err) {
       setError(apiError(err, 'Could not load playground.'));
     } finally {
@@ -83,18 +110,21 @@ export default function Playground() {
 
   const startNew = () => {
     setActiveConvId(null);
+    persistActiveConv(null);
     setMessages(agent ? [makeGreeting(agent)] : []);
     setError(null);
   };
 
-  const openConversation = async (conv) => {
+  const openConversation = async (conv, agentObj) => {
     if (String(activeConvId) === String(conv.id)) return; // already open
     setError(null);
     setActiveConvId(conv.id);
+    persistActiveConv(conv.id);
     try {
-      const data = await apiService.getConversation(selectedId, conv.id);
+      const data = await apiService.getConversation(selectedId, agentId, conv.id);
       const list = data.messages || data.conversation?.messages || [];
-      setMessages(list.length > 0 ? list : [makeGreeting(agent)]);
+      const a = agentObj || agent;
+      setMessages(list.length > 0 ? list : [makeGreeting(a)]);
     } catch (err) {
       setError(apiError(err, 'Could not load this conversation.'));
     }
@@ -105,7 +135,7 @@ export default function Playground() {
     if (!conv) return;
     setDeleteTarget(null);
     try {
-      await apiService.deleteConversation(selectedId, conv.id);
+      await apiService.deleteConversation(selectedId, agentId, conv.id);
       setConversations((prev) => prev.filter((c) => String(c.id) !== String(conv.id)));
       if (String(activeConvId) === String(conv.id)) startNew();
     } catch (err) {
@@ -127,6 +157,7 @@ export default function Playground() {
       // Set / update conversation id from response
       if (data.conversation_id) {
         setActiveConvId(data.conversation_id);
+        persistActiveConv(data.conversation_id);
       }
 
       setMessages((prev) => [
@@ -140,7 +171,7 @@ export default function Playground() {
       ]);
 
       // Refresh conversation list so the new conversation appears in sidebar
-      await loadConversations(agent);
+      await loadConversations();
     } catch (err) {
       const isTimeout =
         err.code === 'ECONNABORTED' || (err.message || '').toLowerCase().includes('timeout');
@@ -212,16 +243,22 @@ export default function Playground() {
       <ErrorBox message={error} onRetry={load} />
 
       {/* ── Main layout ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-5 items-start flex-1 min-h-0">
+      <div className="grid grid-cols-1 lg:grid-cols-[20rem_minmax(0,1fr)] gap-4 items-start flex-1 min-h-0">
 
         {/* ── Sidebar: Conversations ── */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 lg:col-span-1 flex flex-col gap-3">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col gap-3">
           <h3 className="text-sm font-semibold text-slate-700 flex items-center gap-2">
             <MessageSquare className="w-4 h-4 text-teal-600" />
             Conversations
           </h3>
 
-          {/* "New chat" row — always visible */}
+          {convError && (
+            <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              {convError}
+            </p>
+          )}
+
+          {/* "New chat" row - always visible */}
           <button
             onClick={startNew}
             className={`w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
@@ -283,7 +320,7 @@ export default function Playground() {
         </div>
 
         {/* ── Chat panel ── */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-18rem)] min-h-[420px] lg:h-[calc(100vh-15rem)] lg:min-h-[480px] lg:col-span-3">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-18rem)] min-h-[420px] lg:h-[calc(100vh-15rem)] lg:min-h-[480px]">
 
           {/* Chat header strip */}
           <div className="px-5 py-3 border-b border-slate-100 flex items-center gap-2 bg-slate-50/60">
