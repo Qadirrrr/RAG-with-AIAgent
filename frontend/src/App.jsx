@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import Navbar from './components/Navbar';
+import Landing from './pages/Landing';
 import Agents from './pages/Agents';
 import Playground from './pages/Playground';
 import Knowledge from './pages/Knowledge';
@@ -12,7 +13,6 @@ import { AuthProvider } from './context/AuthContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
 
 const routeTitles = {
-  '/': 'AI Chatbots',
   '/agents': 'AI Chatbots',
   '/integrations': 'Integrations & API Script',
   '/settings': 'System Settings',
@@ -52,14 +52,13 @@ function Shell() {
             other pages keep the centered reading width. */}
         <main className={`flex-1 w-full ${isPlayground ? 'px-4 md:px-6 pt-4 pb-2' : 'p-4 sm:p-8 max-w-7xl mx-auto'}`}>
           <Routes>
-            <Route path="/" element={<Agents />} />
             <Route path="/agents" element={<Agents />} />
             <Route path="/agents/:agentId/playground" element={<Playground />} />
             <Route path="/agents/:agentId/knowledge" element={<Knowledge />} />
             <Route path="/integrations" element={<Integrations />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/profile" element={<Profile />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/agents" replace />} />
           </Routes>
         </main>
       </div>
@@ -71,7 +70,11 @@ export default function App() {
   return (
     <AuthProvider>
       <WorkspaceProvider>
-        <Shell />
+        <Routes>
+          {/* Public landing page, rendered without the app sidebar and navbar. */}
+          <Route path="/" element={<Landing />} />
+          <Route path="/*" element={<Shell />} />
+        </Routes>
       </WorkspaceProvider>
     </AuthProvider>
   );
