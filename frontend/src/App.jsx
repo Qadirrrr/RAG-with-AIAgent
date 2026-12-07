@@ -7,6 +7,7 @@ import Playground from './pages/Playground';
 import Knowledge from './pages/Knowledge';
 import Integrations from './pages/Integrations';
 import Settings from './pages/Settings';
+import Profile from './pages/Profile';
 import apiService from './services/api';
 import { AuthProvider } from './context/AuthContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
@@ -16,6 +17,7 @@ const routeTitles = {
   '/agents': 'AI Chatbots',
   '/integrations': 'Integrations & API Script',
   '/settings': 'System Settings',
+  '/profile': 'Profile',
 };
 
 function Shell() {
@@ -50,6 +52,7 @@ function Shell() {
             <Route path="/agents/:agentId/knowledge" element={<Knowledge />} />
             <Route path="/integrations" element={<Integrations />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/profile" element={<Profile />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

@@ -71,6 +71,7 @@ export const apiService = {
   signup: async (payload) => (await apiClient.post('/api/auth/signup', payload)).data,
   login: async (payload) => (await apiClient.post('/api/auth/login', payload)).data,
   getMe: async () => (await apiClient.get('/api/auth/me')).data,
+  changePassword: async (payload) => (await apiClient.post('/api/auth/change-password', payload)).data,
 
   // Workspaces
   getWorkspaces: async () => normalizeList((await apiClient.get('/api/workspaces')).data, ['workspaces']),

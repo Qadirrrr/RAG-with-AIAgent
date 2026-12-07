@@ -1,11 +1,12 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Bot, Plug, Settings, X } from 'lucide-react';
+import { Bot, Plug, Settings, User, X } from 'lucide-react';
 
 const navItems = [
   { name: 'Chatbots', path: '/agents', icon: Bot },
   { name: 'Integrations & API Script', path: '/integrations', icon: Plug },
   { name: 'Settings', path: '/settings', icon: Settings },
+  { name: 'Profile', path: '/profile', icon: User },
 ];
 
 export default function Sidebar({ isOpen, onClose }) {

@@ -1,11 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { Settings as SettingsIcon, ShieldCheck, Cpu, Database, Globe, RefreshCw, Key, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Settings as SettingsIcon, ShieldCheck, Cpu, Database, Globe, RefreshCw, Key, CheckCircle2, AlertTriangle, MessageSquareQuote } from 'lucide-react';
 import apiService from '../services/api';
+
+const CHAT_DEFAULTS_KEY = 'rag_chat_defaults';
+
+function loadChatDefaults() {
+  try {
+    const raw = localStorage.getItem(CHAT_DEFAULTS_KEY);
+    if (!raw) return { showCitations: false };
+    const parsed = JSON.parse(raw);
+    return { showCitations: Boolean(parsed.showCitations) };
+  } catch {
+    return { showCitations: false };
+  }
+}
 
 export default function Settings() {
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [chatDefaults, setChatDefaults] = useState(loadChatDefaults);
+  const [defaultsSaved, setDefaultsSaved] = useState(false);
 
   const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
@@ -24,6 +39,18 @@ export default function Settings() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const updateChatDefaults = (patch) => {
+    const next = { ...chatDefaults, ...patch };
+    setChatDefaults(next);
+    try {
+      localStorage.setItem(CHAT_DEFAULTS_KEY, JSON.stringify(next));
+    } catch {
+      // Storage unavailable; the in-memory setting still applies for this visit.
+    }
+    setDefaultsSaved(true);
+    window.setTimeout(() => setDefaultsSaved(false), 2000);
   };
 
   return (
@@ -47,6 +74,39 @@ export default function Settings() {
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-teal-600' : ''}`} />
           <span>Check Status</span>
         </button>
+      </div>
+
+      {/* Chat Defaults Card */}
+      <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/90 shadow-xs space-y-6">
+        <h3 className="text-base font-semibold text-slate-800 flex items-center space-x-2.5">
+          <MessageSquareQuote className="w-5 h-5 text-teal-600" />
+          <span>Chat defaults</span>
+          {defaultsSaved && (
+            <span className="ml-auto inline-flex items-center space-x-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Saved</span>
+            </span>
+          )}
+        </h3>
+
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5 w-4 h-4 accent-teal-700 shrink-0"
+            checked={chatDefaults.showCitations}
+            onChange={(e) => updateChatDefaults({ showCitations: e.target.checked })}
+          />
+          <span>
+            <span className="block text-sm font-medium text-slate-800">Show citations by default</span>
+            <span className="block text-xs text-slate-500 mt-0.5">
+              New chatbots will start with citations on, so answers show their document sources.
+            </span>
+          </span>
+        </label>
+
+        <p className="text-xs text-slate-500">
+          These defaults apply to chatbots created after this change. Existing chatbots keep their own settings.
+        </p>
       </div>
 
       {/* Backend & Environment Card */}
@@ -158,4 +218,3 @@ export default function Settings() {
     </div>
   );
 }
-

@@ -14,6 +14,19 @@ const LANGUAGES = [
 
 const ALL_TOOLS = ['knowledge_search', 'list_documents', 'calculator', 'current_datetime'];
 
+const CHAT_DEFAULTS_KEY = 'rag_chat_defaults';
+
+function loadChatDefaults() {
+  try {
+    const raw = localStorage.getItem(CHAT_DEFAULTS_KEY);
+    if (!raw) return { showCitations: false };
+    const parsed = JSON.parse(raw);
+    return { showCitations: Boolean(parsed.showCitations) };
+  } catch {
+    return { showCitations: false };
+  }
+}
+
 const emptyForm = {
   name: '',
   description: '',
@@ -34,6 +47,8 @@ const emptyForm = {
   widget_icon_url: '',
 };
 
+const getEmptyForm = () => ({ ...emptyForm, show_citations: loadChatDefaults().showCitations });
+
 export default function Agents() {
   const { selectedId, createWorkspace } = useWorkspace();
   const navigate = useNavigate();
@@ -44,7 +59,7 @@ export default function Agents() {
   const [error, setError] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState(getEmptyForm);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -88,7 +103,7 @@ export default function Agents() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm(emptyForm);
+    setForm(getEmptyForm());
     setFormError(null);
     setShowModal(true);
   };
@@ -107,12 +122,12 @@ export default function Agents() {
       name: agent.name || '',
       description: agent.description || '',
       instructions: agent.instructions || '',
-      language: agent.language || 'en',
+      language: 'en',
       provider: 'ollama',
       model: agent.model || 'qwen2.5:7b',
       temperature: agent.temperature ?? 0.2,
       greeting: agent.greeting || 'Hello! How can I help you today?',
-      mode: agent.mode || 'rag',
+      mode: 'rag',
       show_citations: Boolean(agent.show_citations),
       tools: agent.tools_enabled
         ? agent.tools_enabled.split(',').map((s) => s.trim())
@@ -161,6 +176,8 @@ export default function Agents() {
     try {
       const payload = {
         ...form,
+        language: 'en',
+        mode: 'rag',
         tools_enabled: (form.tools || ALL_TOOLS).join(','),
       };
       delete payload.tools;
@@ -342,21 +359,11 @@ export default function Agents() {
               />
             </div>
 
-            {/* 3. Settings Grid: Model, Mode, Language */}
+            {/* 3. Settings Grid: Language, Model, Mode */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className={labelCls}>Language</label>
-                <select
-                  className={inputCls}
-                  value={form.language}
-                  onChange={(e) => setForm({ ...form, language: e.target.value })}
-                >
-                  {LANGUAGES.map((l) => (
-                    <option key={l.value} value={l.value}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
+                <div className={inputCls + ' bg-slate-50 text-slate-500'}>English</div>
               </div>
               <div>
                 <label className={labelCls}>Model</label>
@@ -380,14 +387,7 @@ export default function Agents() {
               </div>
               <div>
                 <label className={labelCls}>Mode</label>
-                <select
-                  className={inputCls}
-                  value={form.mode}
-                  onChange={(e) => setForm({ ...form, mode: e.target.value })}
-                >
-                  <option value="rag">Strict RAG (Fast)</option>
-                  <option value="agent">RAG + Agent</option>
-                </select>
+                <div className={inputCls + ' bg-slate-50 text-slate-500'}>Strict RAG (Fast)</div>
               </div>
             </div>
 

@@ -170,6 +170,7 @@ export default function Playground() {
     );
 
   const isNewChat = !activeConvId;
+  const showCenteredGreeting = isNewChat && messages.length <= 1;
 
   return (
     <div className="flex flex-col gap-4 h-full">
@@ -240,7 +241,7 @@ export default function Playground() {
               No previous conversations yet.
             </p>
           ) : (
-            <div className="space-y-1 max-h-[55vh] overflow-y-auto pr-0.5">
+            <div className="space-y-1 max-h-48 lg:max-h-[55vh] overflow-y-auto pr-0.5">
               {conversations.map((c) => {
                 const isActive = String(activeConvId) === String(c.id);
                 return (
@@ -282,7 +283,7 @@ export default function Playground() {
         </div>
 
         {/* ── Chat panel ── */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100vh-15rem)] min-h-[480px] lg:col-span-3">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-18rem)] min-h-[420px] lg:h-[calc(100vh-15rem)] lg:min-h-[480px] lg:col-span-3">
 
           {/* Chat header strip */}
           <div className="px-5 py-3 border-b border-slate-100 flex items-center gap-2 bg-slate-50/60">
@@ -300,10 +301,23 @@ export default function Playground() {
           </div>
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-            {messages.map((m, i) => (
-              <ChatMessage key={i} message={m} />
-            ))}
+          <div className={`flex-1 overflow-y-auto p-4 sm:p-6 ${showCenteredGreeting ? 'flex flex-col justify-center' : 'space-y-4'}`}>
+            {showCenteredGreeting ? (
+              <div className="max-w-lg w-full mx-auto space-y-3">
+                {messages.map((m, i) => (
+                  <ChatMessage key={i} message={m} />
+                ))}
+                <p className="text-center text-xs text-slate-400">
+                  Ask about your uploaded knowledge to see how this chatbot answers.
+                </p>
+              </div>
+            ) : (
+              <>
+                {messages.map((m, i) => (
+                  <ChatMessage key={i} message={m} />
+                ))}
+              </>
+            )}
 
             {/* Typing indicator */}
             {sending && (
