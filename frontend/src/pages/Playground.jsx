@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Bot, Plus, MessageSquare, Files } from 'lucide-react';
+import { Bot, Plus, MessageSquare, Files, History } from 'lucide-react';
 import apiService, { apiError } from '../services/api';
 import { useWorkspace } from '../context/WorkspaceContext';
 import ChatMessage from '../components/ChatMessage';
@@ -13,6 +13,7 @@ export default function Playground() {
 
   const [agent, setAgent]               = useState(null);
   const [activeConvId, setActiveConvId]  = useState(null);   // currently open conversation
+  const [prevConvId, setPrevConvId]     = useState(null);   // conversation before the current one
   const [messages, setMessages]          = useState([]);
   const [loading, setLoading]            = useState(true);
   const [sending, setSending]            = useState(false);
@@ -30,6 +31,19 @@ export default function Playground() {
   };
   const readStoredConvId = () => {
     try { return localStorage.getItem(convStorageKey); } catch (_) { return null; }
+  };
+
+  // Previous conversation id is remembered per agent so starting a new
+  // chat never makes the chat before it unreachable.
+  const prevStorageKey = `rag_prev_conv_${agentId}`;
+  const persistPrevConv = (id) => {
+    try {
+      if (id) localStorage.setItem(prevStorageKey, String(id));
+      else localStorage.removeItem(prevStorageKey);
+    } catch (_) { /* storage unavailable: history still works in-memory */ }
+  };
+  const readStoredPrevConvId = () => {
+    try { return localStorage.getItem(prevStorageKey); } catch (_) { return null; }
   };
 
   // ─── helpers ────────────────────────────────────────────────────────────────
@@ -69,6 +83,9 @@ export default function Playground() {
       // Reopen the conversation this agent had open; greeting only when
       // there is genuinely no conversation to reopen.
       const storedId = readStoredConvId();
+      // Remember the previous chat for the header button.
+      const storedPrevId = readStoredPrevConvId();
+      setPrevConvId(storedPrevId && storedPrevId !== storedId ? storedPrevId : null);
       if (storedId) {
         const ok = await openConversation(storedId, a);
         if (!ok) setMessages([makeGreeting(a)]);
@@ -90,6 +107,7 @@ export default function Playground() {
   useEffect(() => {
     setMessages([]);
     setActiveConvId(null);
+    setPrevConvId(null);
   }, [selectedId, agentId]);
 
   // Auto-scroll
@@ -98,10 +116,33 @@ export default function Playground() {
   // ─── actions ────────────────────────────────────────────────────────────────
 
   const startNew = () => {
+    // Save the chat we are leaving first: starting a new chat never
+    // deletes or loses the previous one.
+    if (activeConvId) {
+      setPrevConvId(activeConvId);
+      persistPrevConv(activeConvId);
+    }
     setActiveConvId(null);
     persistActiveConv(null);
     setMessages(agent ? [makeGreeting(agent)] : []);
     setError(null);
+  };
+
+  // Go back to the previous chat. The chat we leave becomes the new
+  // "previous", so the button toggles between the two chats.
+  const goToPrevious = async () => {
+    if (!prevConvId) return;
+    const currentId = activeConvId;
+    const ok = await openConversation(prevConvId, agent);
+    if (ok) {
+      const nextPrev = currentId && currentId !== prevConvId ? currentId : null;
+      setPrevConvId(nextPrev);
+      persistPrevConv(nextPrev);
+    } else {
+      // Stored previous chat is gone server-side: drop it.
+      setPrevConvId(null);
+      persistPrevConv(null);
+    }
   };
 
   const send = async (text) => {
@@ -189,6 +230,14 @@ export default function Playground() {
           >
             <Files className="w-4 h-4" /> Knowledge
           </Link>
+          {prevConvId && prevConvId !== activeConvId && (
+            <button
+              onClick={goToPrevious}
+              className="inline-flex items-center gap-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold px-3.5 py-2 rounded-xl text-sm transition-colors"
+            >
+              <History className="w-4 h-4" /> Previous chat
+            </button>
+          )}
           <button
             onClick={startNew}
             className="inline-flex items-center gap-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold px-3.5 py-2 rounded-xl text-sm transition-colors"
