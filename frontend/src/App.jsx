@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import Navbar from './components/Navbar';
@@ -22,8 +22,21 @@ const routeTitles = {
 
 function Shell() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isOnline, setIsOnline] = useState(false);
   const location = useLocation();
+  const prevIsPlaygroundRef = useRef(null);
+
+  // Auto-collapse the sidebar on the Agent Playground, auto-expand elsewhere.
+  // The rule only runs when the playground-ness of the route changes (or on
+  // first load), so a manual toggle is not overridden until the next route change.
+  useEffect(() => {
+    const isPlayground = location.pathname.includes('/playground');
+    if (prevIsPlaygroundRef.current === null || prevIsPlaygroundRef.current !== isPlayground) {
+      setSidebarCollapsed(isPlayground);
+    }
+    prevIsPlaygroundRef.current = isPlayground;
+  }, [location.pathname]);
 
   useEffect(() => {
     const checkHealth = async () => {
@@ -41,9 +54,15 @@ function Shell() {
 
   return (
     <div className="min-h-screen bg-[#F7F9FB] flex">
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <div className="flex-1 flex flex-col md:pl-64 min-w-0">
-        <Navbar title={title} onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} isOnline={isOnline} />
+      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} collapsed={sidebarCollapsed} />
+      <div className={`flex-1 flex flex-col min-w-0 ${sidebarCollapsed ? 'md:pl-16' : 'md:pl-64'}`}>
+        <Navbar
+          title={title}
+          onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          collapsed={sidebarCollapsed}
+          isOnline={isOnline}
+        />
         <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
           <Routes>
             <Route path="/" element={<Agents />} />
