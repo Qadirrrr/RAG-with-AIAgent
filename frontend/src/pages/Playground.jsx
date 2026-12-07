@@ -265,7 +265,7 @@ export default function Playground() {
                       </span>
                     </button>
 
-                    {/* Delete button — always visible at low opacity, full on hover/focus */}
+                    {/* Delete button: always visible at low opacity, full on hover/focus */}
                     <button
                       onClick={(e) => { e.stopPropagation(); setDeleteTarget(c); }}
                       title="Delete conversation"
