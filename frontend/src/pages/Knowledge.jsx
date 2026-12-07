@@ -4,7 +4,7 @@ import { FileText, Trash2, FlaskConical } from 'lucide-react';
 import apiService, { apiError } from '../services/api';
 import { useWorkspace } from '../context/WorkspaceContext';
 import FileUpload from '../components/FileUpload';
-import { Spinner, ErrorBox, EmptyState, btnPrimary } from '../components/ui';
+import { Spinner, ErrorBox, EmptyState, Modal, btnPrimary, btnSecondary } from '../components/ui';
 
 export default function Knowledge() {
   const { agentId } = useParams();
@@ -13,6 +13,7 @@ export default function Knowledge() {
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const load = useCallback(async () => {
     if (!selectedId || !agentId) {
@@ -46,9 +47,10 @@ export default function Knowledge() {
     return result;
   };
 
-  const remove = async (doc) => {
-    if (!window.confirm(`Delete "${doc.filename || doc.name || doc.title}" from this chatbot?`))
-      return;
+  const doRemove = async () => {
+    const doc = deleteTarget;
+    if (!doc) return;
+    setDeleteTarget(null);
     try {
       await apiService.deleteAgentDocument(selectedId, agentId, doc.id);
       load();
@@ -84,7 +86,7 @@ export default function Knowledge() {
         <h3 className="font-semibold text-slate-800 mb-3 text-base">Upload Documents</h3>
         <FileUpload onUploadSuccess={handleUpload} />
         <p className="text-xs text-slate-500 mt-3">
-          Supported files: <strong>PDF, DOCX, TXT, MD, CSV</strong> up to 25 MB. The chatbot
+          Supported files: <strong>PDF, DOCX, TXT, MD, CSV</strong> up to 10 MB. The chatbot
           answers only from these files.
         </p>
       </div>
@@ -132,7 +134,7 @@ export default function Knowledge() {
                   {doc.status || 'ready'}
                 </span>
                 <button
-                  onClick={() => remove(doc)}
+                  onClick={() => setDeleteTarget(doc)}
                   title="Delete document"
                   className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                 >
@@ -143,6 +145,26 @@ export default function Knowledge() {
           </ul>
         )}
       </div>
+
+      {deleteTarget && (
+        <Modal title="Delete document" onClose={() => setDeleteTarget(null)}>
+          <p className="text-sm text-slate-600">
+            Delete &quot;{deleteTarget.filename || deleteTarget.name || deleteTarget.title}&quot; from this chatbot? This cannot be undone.
+          </p>
+          <div className="flex gap-2 justify-end pt-4">
+            <button type="button" onClick={() => setDeleteTarget(null)} className={btnSecondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={doRemove}
+              className="inline-flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors"
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

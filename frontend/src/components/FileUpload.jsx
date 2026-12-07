@@ -47,9 +47,9 @@ export default function FileUpload({ onUploadSuccess }) {
       return;
     }
 
-    // Validate size (max 25MB)
-    if (file.size > 25 * 1024 * 1024) {
-      setErrorMessage('File size exceeds the 25MB limit.');
+    // Validate size (max 10MB)
+    if (file.size > 10 * 1024 * 1024) {
+      setErrorMessage('File size exceeds the 10MB limit.');
       return;
     }
 
@@ -115,7 +115,7 @@ export default function FileUpload({ onUploadSuccess }) {
               {uploading ? 'Processing document with LangChain...' : 'Click or drag file here to upload'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Supports PDF, DOCX, TXT, MD and CSV files (up to 25MB)
+              Supports PDF, DOCX, TXT, MD and CSV files (up to 10MB)
             </p>
           </div>
 
@@ -153,4 +153,3 @@ export default function FileUpload({ onUploadSuccess }) {
     </div>
   );
 }
-

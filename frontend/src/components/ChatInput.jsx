@@ -41,6 +41,7 @@ export default function ChatInput({ onSendMessage, isLoading, onClearChat, disab
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={disabled ? "Chat unavailable (check backend connection)" : "Ask a question about your documents... (Press Enter to send)"}
+            aria-label="Type your message"
             disabled={isLoading || disabled}
             className="w-full bg-transparent resize-none px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:outline-none max-h-36 disabled:opacity-50"
           />
@@ -52,6 +53,7 @@ export default function ChatInput({ onSendMessage, isLoading, onClearChat, disab
                 onClick={onClearChat}
                 disabled={isLoading}
                 title="Clear conversation"
+                aria-label="Clear conversation"
                 className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-200/60 transition-colors disabled:opacity-40"
               >
                 <Trash2 className="w-4 h-4" />
@@ -61,6 +63,7 @@ export default function ChatInput({ onSendMessage, isLoading, onClearChat, disab
             <button
               type="submit"
               disabled={!input.trim() || isLoading || disabled}
+              aria-label="Send message"
               className={`
                 p-2 rounded-xl flex items-center justify-center transition-all duration-150
                 ${input.trim() && !isLoading && !disabled
@@ -85,4 +88,3 @@ export default function ChatInput({ onSendMessage, isLoading, onClearChat, disab
     </div>
   );
 }
-

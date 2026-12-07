@@ -47,6 +47,7 @@ export default function Agents() {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [pulledModels, setPulledModels] = useState(null);
 
   const loadModels = useCallback(async () => {
@@ -122,11 +123,20 @@ export default function Agents() {
         ? agent.widget_color
         : '#0F766E',
       widget_position: agent.widget_position === 'left' ? 'left' : 'right',
-      widget_icon: 'chat',
-      widget_icon_url: '',
+      widget_icon: agent.widget_icon || 'chat',
+      widget_icon_url: agent.widget_icon_url || '',
     });
     setFormError(null);
     setShowModal(true);
+  };
+
+  const toggleTool = (tool) => {
+    setForm((prev) => ({
+      ...prev,
+      tools: (prev.tools || []).includes(tool)
+        ? prev.tools.filter((t) => t !== tool)
+        : [...(prev.tools || []), tool],
+    }));
   };
 
   const toggleActive = async (agent) => {
@@ -165,8 +175,10 @@ export default function Agents() {
     }
   };
 
-  const remove = async (agent) => {
-    if (!window.confirm(`Delete chatbot "${agent.name}"? This cannot be undone.`)) return;
+  const doRemove = async () => {
+    const agent = deleteTarget;
+    if (!agent) return;
+    setDeleteTarget(null);
     try {
       await apiService.deleteAgent(selectedId, agent.id);
       load();
@@ -239,7 +251,7 @@ export default function Agents() {
                       <Pencil className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => remove(agent)}
+                      onClick={() => setDeleteTarget(agent)}
                       title="Delete chatbot"
                       className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                     >
@@ -260,7 +272,7 @@ export default function Agents() {
                     {agent.model || 'qwen2.5:7b'}
                   </span>
                   <span className="text-[11px] font-medium bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md">
-                    {agent.language === 'ur' ? 'Urdu' : 'English'}
+                    {LANGUAGES.find((l) => l.value === agent.language)?.label || 'English'}
                   </span>
                   <span className="text-[11px] font-medium bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md">
                     {agent.mode === 'agent' ? 'RAG + Agent' : 'Strict RAG'}
@@ -379,6 +391,38 @@ export default function Agents() {
               </div>
             </div>
 
+            {/* Answer settings: citations and agent tools */}
+            <div className="border-t border-slate-100 pt-4 space-y-3">
+              <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-teal-700"
+                  checked={form.show_citations}
+                  onChange={(e) => setForm({ ...form, show_citations: e.target.checked })}
+                />
+                <span className="font-medium">Show citations with answers</span>
+              </label>
+              <div>
+                <span className={labelCls}>Agent tools (used in RAG + Agent mode)</span>
+                <div className="flex flex-wrap gap-2 mt-1">
+                  {ALL_TOOLS.map((tool) => (
+                    <label
+                      key={tool}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        className="w-3.5 h-3.5 accent-teal-700"
+                        checked={(form.tools || []).includes(tool)}
+                        onChange={() => toggleTool(tool)}
+                      />
+                      {tool.replace(/_/g, ' ')}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             {/* 4. Initial Greeting */}
             <div>
               <label className={labelCls}>Initial Greeting Message</label>
@@ -472,6 +516,26 @@ export default function Agents() {
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal title="Delete chatbot" onClose={() => setDeleteTarget(null)}>
+          <p className="text-sm text-slate-600">
+            Delete chatbot &quot;{deleteTarget.name}&quot;? This cannot be undone.
+          </p>
+          <div className="flex gap-2 justify-end pt-4">
+            <button type="button" onClick={() => setDeleteTarget(null)} className={btnSecondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={doRemove}
+              className="inline-flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors"
+            >
+              Delete
+            </button>
+          </div>
         </Modal>
       )}
     </div>

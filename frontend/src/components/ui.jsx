@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Loader2, X } from 'lucide-react';
 
 export function Spinner({ label = 'Loading...' }) {
@@ -32,6 +32,14 @@ export function EmptyState({ icon: Icon, title, text, action }) {
 }
 
 export function Modal({ title, onClose, children, wide }) {
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50" onClick={onClose}>
       <div

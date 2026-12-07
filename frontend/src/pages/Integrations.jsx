@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Key, Copy, Check, Trash2, Plus, Loader2, Code2, Bot } from 'lucide-react';
 import apiService, { apiError, API_BASE_URL } from '../services/api';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { Spinner, ErrorBox, EmptyState, inputCls, labelCls, btnPrimary } from '../components/ui';
+import { Spinner, ErrorBox, EmptyState, Modal, inputCls, labelCls, btnPrimary, btnSecondary } from '../components/ui';
 
 export default function Integrations() {
   const { selectedId } = useWorkspace();
@@ -15,6 +15,7 @@ export default function Integrations() {
   const [creating, setCreating] = useState(false);
   const [copied, setCopied] = useState(null);
   const [revealedKeys, setRevealedKeys] = useState({});
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const loadAgents = useCallback(async () => {
     if (!selectedId) {
@@ -101,13 +102,10 @@ export default function Integrations() {
     }
   };
 
-  const deleteKey = async (key) => {
-    if (
-      !window.confirm(
-        `Delete API key "${key.name || key.prefix}"? The website widget using this key will stop working.`
-      )
-    )
-      return;
+  const doDeleteKey = async () => {
+    const key = deleteTarget;
+    if (!key) return;
+    setDeleteTarget(null);
     try {
       await apiService.deleteApiKey(selectedId, agentId, key.id);
       setRevealedKeys((prev) => {
@@ -152,9 +150,9 @@ export default function Integrations() {
 
   const widgetSnippet = `<script src="${serverUrl}/widget.js" data-agent-key="${activeKeyStr}" data-api-url="${serverUrl}"></script>`;
 
-  const curlExample = `curl -X POST ${serverUrl}/api/public/chat \\
-  -H "Content-Type: application/json" \\
-  -H "X-Agent-Key: ${activeKeyStr}" \\
+  const curlExample = `curl -X POST ${serverUrl}/api/public/chat \
+  -H "Content-Type: application/json" \
+  -H "X-Agent-Key: ${activeKeyStr}" \
   -d '{"message": "Hello, what are your opening hours?"}'`;
 
   const pythonExample = `import requests
@@ -263,7 +261,7 @@ print("Conversation ID:", data["conversation_id"])`;
                       <span>{copied === `key-${k.id}` ? 'Copied' : 'Copy'}</span>
                     </button>
                     <button
-                      onClick={() => deleteKey(k)}
+                      onClick={() => setDeleteTarget(k)}
                       title="Delete key"
                       className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                     >
@@ -341,6 +339,26 @@ print("Conversation ID:", data["conversation_id"])`;
           </div>
         </div>
       </div>
+
+      {deleteTarget && (
+        <Modal title="Delete API key" onClose={() => setDeleteTarget(null)}>
+          <p className="text-sm text-slate-600">
+            Delete API key &quot;{deleteTarget.name || deleteTarget.prefix}&quot;? The website widget using this key will stop working.
+          </p>
+          <div className="flex gap-2 justify-end pt-4">
+            <button type="button" onClick={() => setDeleteTarget(null)} className={btnSecondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={doDeleteKey}
+              className="inline-flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors"
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

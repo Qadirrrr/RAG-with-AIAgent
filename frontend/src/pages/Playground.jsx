@@ -5,7 +5,7 @@ import apiService, { apiError } from '../services/api';
 import { useWorkspace } from '../context/WorkspaceContext';
 import ChatMessage from '../components/ChatMessage';
 import ChatInput from '../components/ChatInput';
-import { Spinner, ErrorBox, EmptyState } from '../components/ui';
+import { Spinner, ErrorBox, EmptyState, Modal, btnSecondary } from '../components/ui';
 
 export default function Playground() {
   const { agentId } = useParams();
@@ -18,6 +18,7 @@ export default function Playground() {
   const [loading, setLoading]            = useState(true);
   const [sending, setSending]            = useState(false);
   const [error, setError]                = useState(null);
+  const [deleteTarget, setDeleteTarget]  = useState(null);
   const endRef = useRef(null);
 
   // ─── helpers ────────────────────────────────────────────────────────────────
@@ -99,9 +100,10 @@ export default function Playground() {
     }
   };
 
-  const removeConversation = async (e, conv) => {
-    e.stopPropagation();
-    if (!window.confirm('Delete this conversation?')) return;
+  const doRemoveConversation = async () => {
+    const conv = deleteTarget;
+    if (!conv) return;
+    setDeleteTarget(null);
     try {
       await apiService.deleteConversation(selectedId, conv.id);
       setConversations((prev) => prev.filter((c) => String(c.id) !== String(conv.id)));
@@ -263,12 +265,12 @@ export default function Playground() {
                       </span>
                     </button>
 
-                    {/* Delete button — only on hover */}
+                    {/* Delete button — always visible at low opacity, full on hover/focus */}
                     <button
-                      onClick={(e) => removeConversation(e, c)}
+                      onClick={(e) => { e.stopPropagation(); setDeleteTarget(c); }}
                       title="Delete conversation"
                       aria-label="Delete conversation"
-                      className="shrink-0 mt-2 mr-2 p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                      className="shrink-0 mt-2 mr-2 p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -320,6 +322,26 @@ export default function Playground() {
           <ChatInput onSendMessage={send} isLoading={sending} />
         </div>
       </div>
+
+      {deleteTarget && (
+        <Modal title="Delete conversation" onClose={() => setDeleteTarget(null)}>
+          <p className="text-sm text-slate-600">
+            Delete &quot;{convLabel(deleteTarget)}&quot;? This cannot be undone.
+          </p>
+          <div className="flex gap-2 justify-end pt-4">
+            <button type="button" onClick={() => setDeleteTarget(null)} className={btnSecondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={doRemoveConversation}
+              className="inline-flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors"
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
