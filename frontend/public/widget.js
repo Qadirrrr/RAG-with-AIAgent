@@ -22,6 +22,7 @@
 
   var CHAT_ICON = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/></svg>';
   var ROBOT_ICON = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M20 10V8a3 3 0 0 0-3-3h-2.6A2.4 2.4 0 0 0 12 3a2.4 2.4 0 0 0-2.4 2H7a3 3 0 0 0-3 3v2a3 3 0 0 0-2 3v4a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-4a3 3 0 0 0-2-3zM7.35 14.2a1.45 1.45 0 1 0 2.9 0 1.45 1.45 0 1 0-2.9 0zM13.75 14.2a1.45 1.45 0 1 0 2.9 0 1.45 1.45 0 1 0-2.9 0z"/></svg>';
+  var SEND_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>';
 
   var open = false;
   var messages = [{ role: 'assistant', content: config.welcomeMessage }];
@@ -82,7 +83,8 @@
     '.rag-msg.assistant{align-self:flex-start;background:#f1f5f9;color:#1e293b}',
     '#rag-widget-form{display:flex;gap:8px;padding:10px;border-top:1px solid #e2e8f0}',
     '#rag-widget-input{flex:1;border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;outline:none}',
-    '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 16px;cursor:pointer;font-weight:600;transition:filter 150ms ease,transform 150ms ease}',
+    '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 14px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:filter 150ms ease,transform 150ms ease}',
+    '#rag-widget-send svg{display:block}',
     '#rag-widget-send:hover{filter:brightness(1.1)}',
     '#rag-widget-send:active{transform:scale(.96)}',
     '#rag-widget-suggestions{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}',
@@ -126,7 +128,7 @@
     '<button id="rag-lead-skip" type="button">Skip for now</button></div>' +
     '<div id="rag-widget-body"></div>' +
     '<div id="rag-widget-suggestions"></div>' +
-    '<form id="rag-widget-form"><input id="rag-widget-input" placeholder="Type your message..." autocomplete="off"/><button id="rag-widget-send" type="submit">Send</button></form>';
+    '<form id="rag-widget-form"><input id="rag-widget-input" placeholder="Type your message..." autocomplete="off"/><button id="rag-widget-send" type="submit" aria-label="Send">' + SEND_ICON + '</button></form>';
   document.body.appendChild(panel);
 
   var head = panel.querySelector('#rag-widget-head');
