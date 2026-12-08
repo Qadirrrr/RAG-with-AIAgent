@@ -59,6 +59,7 @@ export function Modal({ title, onClose, children, wide }) {
 }
 
 export const inputCls = 'w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700 bg-white';
+export const selectCls = 'w-full appearance-none rounded-xl border border-slate-200 bg-white pl-3.5 pr-10 py-2.5 text-sm text-slate-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700';
 export const labelCls = 'block text-xs font-semibold text-slate-600 mb-1.5';
 export const btnPrimary = 'inline-flex items-center justify-center gap-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors disabled:opacity-60';
 export const btnSecondary = 'inline-flex items-center justify-center gap-2 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-4 py-2.5 rounded-xl text-sm border border-slate-200 transition-colors';

@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Key, Copy, Check, Trash2, Plus, Loader2, Code2, Bot } from 'lucide-react';
+import { Key, Copy, Check, Trash2, Plus, Loader2, Code2, Bot, ChevronDown } from 'lucide-react';
 import apiService, { apiError, API_BASE_URL } from '../services/api';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { Spinner, ErrorBox, EmptyState, Modal, inputCls, labelCls, btnPrimary, btnSecondary } from '../components/ui';
+import { Spinner, ErrorBox, EmptyState, Modal, inputCls, selectCls, labelCls, btnPrimary, btnSecondary } from '../components/ui';
 
 export default function Integrations() {
   const { selectedId } = useWorkspace();
@@ -150,9 +150,9 @@ export default function Integrations() {
 
   const widgetSnippet = `<script src="${serverUrl}/widget.js" data-agent-key="${activeKeyStr}" data-api-url="${serverUrl}"></script>`;
 
-  const curlExample = `curl -X POST ${serverUrl}/api/public/chat \
-  -H "Content-Type: application/json" \
-  -H "X-Agent-Key: ${activeKeyStr}" \
+  const curlExample = `curl -X POST ${serverUrl}/api/public/chat \\
+  -H "Content-Type: application/json" \\
+  -H "X-Agent-Key: ${activeKeyStr}" \\
   -d '{"message": "Hello, what are your opening hours?"}'`;
 
   const pythonExample = `import requests
@@ -184,17 +184,20 @@ print("Conversation ID:", data["conversation_id"])`;
       {/* Select Chatbot */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
         <label className={labelCls}>Select Chatbot</label>
-        <select
-          className={inputCls + ' max-w-md'}
-          value={agentId}
-          onChange={(e) => setAgentId(e.target.value)}
-        >
-          {agents.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name} ({a.model || 'qwen2.5:7b'})
-            </option>
-          ))}
-        </select>
+        <div className="relative max-w-md">
+          <select
+            className={selectCls}
+            value={agentId}
+            onChange={(e) => setAgentId(e.target.value)}
+          >
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+        </div>
         {selectedAgent && (
           <p className="text-xs text-teal-700 font-medium mt-2">
             Selected bot: <strong>{selectedAgent.name}</strong> — answers strictly from its own
@@ -284,17 +287,20 @@ print("Conversation ID:", data["conversation_id"])`;
           Paste this single tag right before the closing <code>&lt;/body&gt;</code> tag of your website (WordPress, Shopify, React, HTML).
         </p>
 
-        <div className="relative mt-3">
-          <pre className="bg-slate-900 text-slate-100 text-xs sm:text-sm rounded-xl p-4 overflow-x-auto whitespace-pre-wrap break-all leading-relaxed font-mono">
+        <div className="mt-3 rounded-xl bg-slate-900 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-white/10">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">HTML</span>
+            <button
+              onClick={() => copy(widgetSnippet, 'widget')}
+              className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors shrink-0"
+            >
+              {copied === 'widget' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copied === 'widget' ? 'Copied' : 'Copy Code'}</span>
+            </button>
+          </div>
+          <pre className="text-slate-100 text-xs sm:text-sm px-4 py-3.5 overflow-x-auto whitespace-pre leading-relaxed font-mono">
             {widgetSnippet}
           </pre>
-          <button
-            onClick={() => copy(widgetSnippet, 'widget')}
-            className="absolute top-3 right-3 flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors"
-          >
-            {copied === 'widget' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copied === 'widget' ? 'Copied' : 'Copy Code'}</span>
-          </button>
         </div>
       </div>
 
@@ -308,34 +314,40 @@ print("Conversation ID:", data["conversation_id"])`;
         {/* cURL */}
         <div>
           <p className="text-xs font-semibold text-slate-700 mb-1">cURL Example</p>
-          <div className="relative">
-            <pre className="bg-slate-900 text-slate-100 text-xs rounded-xl p-4 overflow-x-auto whitespace-pre-wrap break-all font-mono">
+          <div className="rounded-xl bg-slate-900 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-white/10">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">cURL</span>
+              <button
+                onClick={() => copy(curlExample, 'curl')}
+                className="flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white text-xs font-medium px-2.5 py-1 rounded-lg shrink-0"
+              >
+                {copied === 'curl' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copied === 'curl' ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+            <pre className="text-slate-100 text-xs px-4 py-3.5 overflow-x-auto whitespace-pre font-mono">
               {curlExample}
             </pre>
-            <button
-              onClick={() => copy(curlExample, 'curl')}
-              className="absolute top-3 right-3 flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white text-xs font-medium px-2.5 py-1 rounded-lg"
-            >
-              {copied === 'curl' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied === 'curl' ? 'Copied' : 'Copy'}</span>
-            </button>
           </div>
         </div>
 
         {/* Python */}
         <div>
           <p className="text-xs font-semibold text-slate-700 mb-1">Python Example</p>
-          <div className="relative">
-            <pre className="bg-slate-900 text-slate-100 text-xs rounded-xl p-4 overflow-x-auto whitespace-pre-wrap break-all font-mono">
+          <div className="rounded-xl bg-slate-900 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-white/10">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Python</span>
+              <button
+                onClick={() => copy(pythonExample, 'python')}
+                className="flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white text-xs font-medium px-2.5 py-1 rounded-lg shrink-0"
+              >
+                {copied === 'python' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copied === 'python' ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+            <pre className="text-slate-100 text-xs px-4 py-3.5 overflow-x-auto whitespace-pre font-mono">
               {pythonExample}
             </pre>
-            <button
-              onClick={() => copy(pythonExample, 'python')}
-              className="absolute top-3 right-3 flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white text-xs font-medium px-2.5 py-1 rounded-lg"
-            >
-              {copied === 'python' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied === 'python' ? 'Copied' : 'Copy'}</span>
-            </button>
           </div>
         </div>
       </div>
