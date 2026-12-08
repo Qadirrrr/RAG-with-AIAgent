@@ -154,6 +154,62 @@ clean_meta_prefix = clean_answer_text
 
 
 # ---------------------------------------------------------------------------
+# Answer language: mirror the user's message language
+#
+# The stored agent Language field is fixed to English, but answers now
+# follow the language the user actually wrote in: Roman Urdu (Latin-
+# script Urdu) gets a Roman Urdu answer, English gets an English answer.
+# Detection is a plain word-list match — no new dependencies. Mixed
+# Roman Urdu/English messages answer in Roman Urdu. When nothing
+# matches, default to English (the previous behaviour).
+# ---------------------------------------------------------------------------
+
+_ROMAN_URDU_WORDS = frozenset({
+    "kya", "hai", "hain", "mera", "meri", "mere", "ye", "yeh", "wo", "woh",
+    "kaise", "kaisa", "kaisi", "batao", "bata", "bataen", "bataye", "batayen",
+    "shukriya", "salaam", "salam", "aoa", "mujhe", "tum", "tumhara",
+    "tumhari", "tumhare", "aap", "aapka", "aapki", "apka", "apki",
+    "ka", "ki", "ke", "ko", "mein", "hoon", "hun", "ho", "tha", "thi",
+    "karo", "karna", "kare", "karein", "kar", "kyun", "kab", "kahan",
+    "kidhar", "kon", "kaun", "acha", "achha", "theek", "nahi", "nahin",
+    "bhi", "aur", "se", "kis", "kisko", "kisne", "de", "lo", "ja", "aa",
+    "raha", "rahi", "rahe", "gaya", "gayi", "gaye", "chahiye", "sakta",
+    "sakti", "sakte", "hoga", "hogi", "honge", "naam", "umar", "kaam",
+    "allah", "hafiz", "khuda", "kuch", "koi", "sab", "kabhi", "abhi",
+    "aaj", "kal", "phir", "bohat", "bahut", "zyada",
+})
+_URDU_SCRIPT_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+
+def detect_user_language(text: str) -> str:
+    """Return "ur" when the message is Roman Urdu (or Urdu script), else "en"."""
+    if not text:
+        return "en"
+    if _URDU_SCRIPT_RE.search(text):
+        return "ur"
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    if words & _ROMAN_URDU_WORDS:
+        return "ur"
+    return "en"
+
+
+def language_note_for(language: str) -> str:
+    """System-prompt language instruction for a detected language."""
+    if language == "ur":
+        return ("Answer in Roman Urdu — Urdu written in the Latin alphabet, "
+                "the way people type it in chat (for example 'mera naam kya hai'). "
+                "Write your whole answer in Roman Urdu, not in Urdu script and not in English.")
+    return "Answer in English."
+
+
+def refusal_for(language: str) -> str:
+    """The 'no information' refusal in the answer language."""
+    if language == "ur":
+        return "Mere paas is ke baare mein maloomat nahi hai."
+    return "I do not have that information."
+
+
+# ---------------------------------------------------------------------------
 # Basic conversation (greetings / small talk)
 #
 # A greeting has no relevant document chunks, so without this the strict
@@ -220,24 +276,40 @@ def basic_conversation_reply(message: str, agent_name: str = "",
     if not key:
         return None
     name = (agent_name or "").strip() or "AI Assistant"
+    # Greetings mirror the user's language: Roman Urdu in, Roman Urdu out.
+    lang = detect_user_language(message)
     if key in _GREETINGS:
         greeting = (agent_greeting or "").strip()
-        return greeting if greeting else "Hello! How can I help you today?"
+        if greeting:
+            return greeting
+        if lang == "ur":
+            return "Salaam! Main aapki kaise madad kar sakta hoon?"
+        return "Hello! How can I help you today?"
     if key in _HOW_ARE_YOU:
+        if lang == "ur":
+            return "Main theek hoon, shukriya! Aap batayein, main aapki kaise madad kar sakta hoon?"
         return "I'm doing well, thank you! How can I help you today?"
     if key in _WHO_ARE_YOU:
+        if lang == "ur":
+            return f"Main {name} hoon, aik AI assistant. Main aapki kaise madad kar sakta hoon?"
         desc = _short_description(agent_description)
         if desc:
             return f"I am {name}. {desc}"
         return f"I am {name}, an AI assistant. How can I help you today?"
     if key in _WHAT_CAN_YOU_DO:
+        if lang == "ur":
+            return "Main aapke sawalon ke jawab de sakta hoon aur maloomat mein madad kar sakta hoon. Aap kya janna chahte hain?"
         desc = _short_description(agent_description)
         if desc:
             return desc
         return "I can answer questions and help with information. What would you like to know?"
     if key in _THANKS:
+        if lang == "ur":
+            return "Koi baat nahi! Aur kuch chahiye to batayein."
         return "You're welcome! Is there anything else I can help with?"
     if key in _FAREWELL:
+        if lang == "ur":
+            return "Allah Hafiz! Aapka din acha guzre!"
         return "Goodbye! Have a great day!"
     return None
 
@@ -288,7 +360,10 @@ class RAGAgentService:
         # comes later. The same pinned value reaches agent mode, which
         # reuses the LLM built here.
         temperature = 0.1
-        language = agent_config.get("language") or "en"
+        # Answer language mirrors the user's message (Roman Urdu in ->
+        # Roman Urdu out); the stored agent Language field is ignored
+        # for answers on purpose (owner's order, 2026-12-08).
+        language = detect_user_language(question)
         instructions = agent_config.get("instructions") or ""
         agent_name = agent_config.get("name") or "AI Assistant"
 
@@ -382,12 +457,13 @@ class RAGAgentService:
                         ))
 
         # 2. Build prompt from the agent's own instructions and language.
-        lang_note = f"Answer in {language}." if language else ""
+        lang_note = language_note_for(language)
+        refusal_sentence = refusal_for(language)
         custom = f"\nAgent instructions: {instructions}" if instructions else ""
 
         if not context_parts:
             # Strictly no knowledge available for this chatbot
-            refusal = "I do not have that information."
+            refusal = refusal_for(language)
             return ChatResponse(
                 response=refusal,
                 sources=[],
@@ -401,7 +477,7 @@ class RAGAgentService:
             f"{lang_note}\n"
             "STRICT RULES (MUST FOLLOW):\n"
             "1. Answer using ONLY the Facts provided below. Do not invent names, dates, numbers, skills or details that are not in the Facts, and do not answer from general knowledge when the Facts do not cover the question.\n"
-            "2. Say 'I do not have that information.' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
+            "2. Say '{refusal_sentence}' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
             "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
             "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
             "5. Format cleanly with short paragraphs or bullet points.\n"
@@ -442,7 +518,7 @@ class RAGAgentService:
 
             output_text = clean_meta_prefix(output_text.strip())
             if not output_text:
-                output_text = "I do not have that information."
+                output_text = refusal_for(language)
 
             if not agent_id:
                 storage_service.increment_questions()
@@ -482,7 +558,7 @@ class RAGAgentService:
         """
         agent_config = agent_config or {}
         temperature = 0.1
-        language = agent_config.get("language") or "en"
+        language = detect_user_language(question)
         instructions = agent_config.get("instructions") or ""
         agent_name = agent_config.get("name") or "AI Assistant"
         mode = agent_config.get("mode") or "rag"
@@ -549,11 +625,12 @@ class RAGAgentService:
 
         # 2. Build prompt from the agent's own instructions and language.
         # (System prompt copied verbatim from answer_question — keep in sync.)
-        lang_note = f"Answer in {language}." if language else ""
+        lang_note = language_note_for(language)
+        refusal_sentence = refusal_for(language)
         custom = f"\nAgent instructions: {instructions}" if instructions else ""
 
         if not context_parts:
-            yield "I do not have that information."
+            yield refusal_for(language)
             return
 
         context_text = "\n\n".join(context_parts)
@@ -563,7 +640,7 @@ class RAGAgentService:
             f"{lang_note}\n"
             "STRICT RULES (MUST FOLLOW):\n"
             "1. Answer using ONLY the Facts provided below. Do not invent names, dates, numbers, skills or details that are not in the Facts, and do not answer from general knowledge when the Facts do not cover the question.\n"
-            "2. Say 'I do not have that information.' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
+            f"2. Say '{refusal_sentence}' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
             "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
             "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
             "5. Format cleanly with short paragraphs or bullet points.\n"
@@ -671,4 +748,5 @@ async def _stream_cleaned(llm, messages):
 
 
 rag_agent_service = RAGAgentService()
+
 

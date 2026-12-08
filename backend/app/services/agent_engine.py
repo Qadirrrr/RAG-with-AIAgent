@@ -224,7 +224,11 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
     workspace_id = agent_config.get("workspace_id") or ""
     show_citations = bool(agent_config.get("show_citations"))
     agent_name = agent_config.get("name") or "AI Assistant"
-    language = agent_config.get("language") or "en"
+    # Answer language mirrors the user's message (Roman Urdu in ->
+    # Roman Urdu out); the stored agent Language field is ignored
+    # for answers on purpose (owner's order, 2026-12-08).
+    from app.services.rag_agent import detect_user_language, language_note_for, refusal_for
+    language = detect_user_language(question)
     instructions = agent_config.get("instructions") or ""
     max_steps = max(1, int(getattr(settings, "AGENT_MAX_STEPS", 5) or 5))
 
@@ -269,7 +273,8 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         except Exception:
             pre_context = ""
 
-    lang_note = f"Answer in {language}." if language else ""
+    lang_note = language_note_for(language)
+    refusal_sentence = refusal_for(language)
     custom = f"\nChatbot instructions: {instructions}" if instructions else ""
     system_prompt = (
         f"You are {agent_name}, a professional and helpful assistant."
@@ -277,7 +282,7 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         f"{lang_note}\n"
         "STRICT RULES (MUST FOLLOW):\n"
         "1. You must answer ONLY and EXCLUSIVELY using the Facts provided or retrieved from knowledge_search.\n"
-        "2. If the question cannot be answered directly from the provided Facts, you MUST say: 'I do not have that information.' Do NOT attempt to answer using external or general knowledge.\n"
+        f"2. If the question cannot be answered directly from the provided Facts, you MUST say: '{refusal_sentence}' Do NOT attempt to answer using external or general knowledge.\n"
         "3. NEVER use pre-trained world knowledge, general facts, or assumptions outside the Facts.\n"
         "4. Include exact names, numbers, dates, and details from the Facts.\n"
         "5. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
@@ -314,10 +319,11 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         output_text = _extract_text(out_messages[-1].content)
     output_text = clean_meta_prefix(output_text.strip())
     if not output_text:
-        output_text = "I do not have that information."
+        output_text = refusal_for(language)
 
     return ChatResponse(
         response=output_text,
         sources=state["sources"] if show_citations else [],
         agent_steps=[],
     )
+
