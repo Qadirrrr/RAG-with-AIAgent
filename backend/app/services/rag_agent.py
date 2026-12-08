@@ -247,7 +247,7 @@ class RAGAgentService:
         pass
 
     def _get_llm(self, provider: Optional[str] = None, model: Optional[str] = None,
-                 temperature: float = 0.2) -> Optional[Any]:
+                 temperature: float = 0.1) -> Optional[Any]:
         """Build the LLM client for the self-hosted Ollama server.
 
         Ollama is the only provider and needs no API key. The provider
@@ -282,8 +282,12 @@ class RAGAgentService:
         agent_config = agent_config or {}
         provider = agent_config.get("provider")
         model = agent_config.get("model")
-        temperature = float(agent_config.get("temperature", 0.1) or 0.1)
-        temperature = min(0.3, max(0.0, temperature))
+        # Accuracy mode (owner's order, 2026-12-08): temperature is pinned
+        # to 0.1 for deterministic, precise answers. The chatbot's stored
+        # temperature is ignored on purpose; speed/creativity tuning
+        # comes later. The same pinned value reaches agent mode, which
+        # reuses the LLM built here.
+        temperature = 0.1
         language = agent_config.get("language") or "en"
         instructions = agent_config.get("instructions") or ""
         agent_name = agent_config.get("name") or "AI Assistant"
@@ -400,7 +404,8 @@ class RAGAgentService:
             "2. Say 'I do not have that information.' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
             "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
             "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
-            "5. Format cleanly with short paragraphs or bullet points."
+            "5. Format cleanly with short paragraphs or bullet points.\n"
+            "6. Answer directly and precisely: start with the answer itself. No preamble, no repeating the question, no hedging words ('maybe', 'possibly', 'it seems', 'it appears', 'likely'), and no roundabout explanation. If the answer is short, keep it short — a few words or one sentence when that is all the Facts support."
         )
         user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
 

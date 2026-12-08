@@ -32,6 +32,14 @@ class Settings(BaseSettings):
     # chunks and new 80-word semantic chunks.
     RETRIEVAL_K: int = 8
 
+    # Reranking: after retrieval, vector similarity is fused with
+    # keyword overlap and only the most relevant chunks reach the
+    # prompt. Fewer, more relevant chunks = more precise answers.
+    # Disable with RERANK_ENABLED=false in the environment; no code
+    # change is needed to switch it off.
+    RERANK_ENABLED: bool = True
+    RERANK_TOP_N: int = 5
+
     # Context expansion: 1 neighbor before/after preserves full context
     # around matched sections without missing adjacent details.
     CONTEXT_NEIGHBORS: int = 1

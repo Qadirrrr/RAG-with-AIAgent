@@ -94,8 +94,18 @@ class TenantVectorStore:
         if store is None:
             return []
 
+        # Vector retrieval with scores: Chroma's distance converts to a
+        # 0..1 similarity (1 / (1 + distance)), the same formula the
+        # debug search_with_scores uses. Scores feed the reranker below.
+        vector_scores = {}
         try:
-            hits = store.similarity_search(query, k=retrieval_k, filter={"agent_id": agent_id})
+            scored = store.similarity_search_with_score(
+                query, k=retrieval_k, filter={"agent_id": agent_id})
+            hits = [doc for doc, _dist in scored]
+            vector_scores = {
+                self._source_key(doc): 1.0 / (1.0 + max(0.0, float(dist)))
+                for doc, dist in scored
+            }
         except Exception as e:
             print(f"Vector similarity search failed for agent {agent_id}, falling back to keyword search: {e}")
             hits = []
@@ -110,6 +120,9 @@ class TenantVectorStore:
                         store, agent_id, query, found, retrieval_k - len(found))
             if not merged_hits:
                 return merged_hits
+            if self._rerank_enabled():
+                merged_hits = self._rerank_hits(
+                    merged_hits, vector_scores, query, self._rerank_top_n())
             return self._expand_hits_with_neighbours(store, agent_id, merged_hits)
         except Exception as e:
             print(f"Retrieval post-processing failed, returning raw hits: {e}")
@@ -153,6 +166,63 @@ class TenantVectorStore:
             return bool(getattr(settings, "KEYWORD_FALLBACK", True))
         except Exception:
             return True
+
+    @staticmethod
+    def _rerank_enabled() -> bool:
+        try:
+            return bool(getattr(settings, "RERANK_ENABLED", True))
+        except Exception:
+            return True
+
+    @staticmethod
+    def _rerank_top_n() -> int:
+        try:
+            return max(1, int(getattr(settings, "RERANK_TOP_N", 5)))
+        except (TypeError, ValueError):
+            return 5
+
+    def _rerank_hits(self, docs: List[Document], vector_scores: dict,
+                     query: str, top_n: int) -> List[Document]:
+        """Fuse vector similarity with keyword overlap, keep the best.
+
+        No new dependency (no torch / sentence-transformers on this
+        8 GB CPU-only server): the vector score comes from Chroma's
+        distance and the keyword score is the share of the question's
+        meaningful words present in the chunk, plus a small bonus for
+        repeated words and for the question appearing verbatim.
+        Keyword-fallback chunks carry no vector score, so they get the
+        lowest vector score seen; keyword overlap alone can still lift
+        them. Returns at most top_n docs, best first.
+        """
+        try:
+            top_n = max(1, int(top_n))
+        except (TypeError, ValueError):
+            top_n = 5
+        keywords = {w for w in _keyword_tokens(query)
+                    if len(w) >= 3 and w not in _KEYWORD_STOPWORDS}
+        fallback_score = min(vector_scores.values()) if vector_scores else 0.25
+        question = (query or "").strip().lower()
+        ranked = []
+        for order, doc in enumerate(docs):
+            vscore = vector_scores.get(self._source_key(doc), fallback_score)
+            kw_score = 0.0
+            if keywords:
+                counts = {}
+                for tok in _keyword_tokens(doc.page_content or ""):
+                    if tok in keywords:
+                        counts[tok] = counts.get(tok, 0) + 1
+                # Coverage is the main signal in short chunks: a chunk
+                # containing every question word once outranks one that
+                # merely repeats a single word. Repeats add a small bonus.
+                coverage = len(counts) / len(keywords)
+                repeats = sum(1 for c in counts.values() if c >= 2)
+                kw_score = min(1.0, coverage + 0.05 * repeats)
+                if len(question) >= 12 and question in (doc.page_content or "").lower():
+                    kw_score = min(1.0, kw_score + 0.25)
+            fused = 0.5 * float(vscore) + 0.5 * kw_score
+            ranked.append((-fused, order, doc))
+        ranked.sort(key=lambda item: item[:2])
+        return [item[2] for item in ranked[:top_n]]
 
     def _source_key(self, doc: Document):
         """Identity of the source chunk a hit came from.
