@@ -2,6 +2,35 @@ import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Bot, User, Copy, Check } from 'lucide-react';
 
+// Normalize model output so list-like text renders as a real list:
+// "- item" / "* item" lines are already real markdown bullets, "• item"
+// lines are converted to "- item", and several "• item" points crammed
+// on one line ("• A • B • C") are split into one bullet line per point.
+function normalizeListText(text) {
+  if (!text) return '';
+  const out = [];
+  for (const rawLine of String(text).split('\n')) {
+    const line = rawLine;
+    const bulletCount = (line.match(/•/g) || []).length;
+    if (bulletCount >= 2) {
+      const parts = line.split('•').map((p) => p.trim()).filter(Boolean);
+      const startsWithBullet = line.trimStart().startsWith('•');
+      parts.forEach((part, i) => {
+        if (i === 0 && !startsWithBullet) out.push(part);
+        else out.push(`- ${part}`);
+      });
+      continue;
+    }
+    if (bulletCount === 1 && line.trimStart().startsWith('•')) {
+      const item = line.slice(line.indexOf('•') + 1).trim();
+      if (item) out.push(`- ${item}`);
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 const markdownComponents = {
   p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
   ul: ({ children }) => <ul className="list-disc pl-5 mb-3 space-y-1.5 last:mb-0">{children}</ul>,
@@ -59,7 +88,7 @@ export default function ChatMessage({ message }) {
               </div>
             ) : (
               <div className="font-normal break-words [&>*:first-child]:mt-0">
-                <ReactMarkdown components={markdownComponents}>{message.content || ''}</ReactMarkdown>
+                <ReactMarkdown components={markdownComponents}>{normalizeListText(message.content || '')}</ReactMarkdown>
               </div>
             )}
 
@@ -89,3 +118,4 @@ export default function ChatMessage({ message }) {
     </div>
   );
 }
+
