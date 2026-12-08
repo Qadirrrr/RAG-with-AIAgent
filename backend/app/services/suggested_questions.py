@@ -18,6 +18,7 @@ from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from app.db import Agent, Document
+from app.services.language import detect_user_language
 from app.services.tenant_vector_store import tenant_vector_store
 
 logger = logging.getLogger("suggested_questions")
@@ -76,7 +77,7 @@ async def get_suggested_questions(db: Session, agent: Agent) -> List[str]:
         return []
     titles = [d.filename for d in docs]
     newest = max((d.created_at for d in docs if d.created_at), default=None)
-    cache_key = (len(docs), newest.isoformat() if newest else "")
+    cache_key = ("english-v1", len(docs), newest.isoformat() if newest else "")
     cached = _cache.get(agent.id)
     if cached and cached[0] == cache_key and time.monotonic() - cached[2] < _CACHE_TTL_SECONDS:
         return list(cached[1])
@@ -97,23 +98,35 @@ async def get_suggested_questions(db: Session, agent: Agent) -> List[str]:
         from app.services.rag_agent import rag_agent_service
 
         llm = rag_agent_service._get_llm(
-            provider=agent.provider, model=agent.model, temperature=0.1)
+            provider=agent.provider, model=agent.model, temperature=0.1,
+            num_predict=160)
         if llm is not None:
             from langchain_core.messages import HumanMessage, SystemMessage
 
             messages = [
                 SystemMessage(content=(
-                    "Write exactly 4 short questions a visitor might ask "
-                    "about the content below. One question per line, no "
-                    "numbering, no extra text.")),
+                    "Write exactly 4 short questions in English only that "
+                    "a visitor might ask about the content below. "
+                    "Understand Roman Urdu or Urdu content accurately, but "
+                    "write every question in English. One question per "
+                    "line, no numbering, no extra text.")),
                 HumanMessage(content=context),
             ]
             result = await llm.ainvoke(messages)
-            raw = result.content if isinstance(result.content, str) else ""
+            if isinstance(result.content, str):
+                raw = result.content
+            elif isinstance(result.content, list):
+                raw = "\n".join(
+                    part.get("text", "") if isinstance(part, dict) else str(part)
+                    for part in result.content
+                )
+            else:
+                raw = ""
             seen = set()
             for line in raw.splitlines():
                 question = _clean_question(line)
-                if question and question.lower() not in seen:
+                if (question and detect_user_language(question) != "ur"
+                        and question.lower() not in seen):
                     seen.add(question.lower())
                     questions.append(question)
                 if len(questions) >= 4:

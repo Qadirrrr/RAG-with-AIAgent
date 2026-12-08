@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover
 from langchain_core.documents import Document
 
 from app.config import settings
+from app.services.language import gloss_query_for_retrieval
 from app.services.vector_store import vector_store_service
 
 # Keyword fallback matching: question words shorter than 3 characters
@@ -57,73 +58,6 @@ def _keyword_matches(token: str, keyword: str) -> bool:
     if len(token) < 4 or len(keyword) < 4:
         return False
     return token.startswith(keyword) or keyword.startswith(token)
-
-
-# Roman Urdu -> English gloss for retrieval (option (a)).
-#
-# Roman Urdu question words never match English document words, so the
-# keyword half of the reranker scores ~0 for every chunk while the
-# filler words ("mujha Roman Urdu ma btayen k") also dilute the vector
-# query. Mapping the question words to English and dropping pure filler
-# makes retrieval see (nearly) the same question as its English
-# equivalent. Kept small and safe on purpose: only question words and
-# a few common nouns are mapped; every other word (product names,
-# commands, numbers) passes through unchanged.
-_ROMAN_URDU_GLOSS = {
-    "kiya": "what", "kya": "what",
-    "hai": "is", "ha": "is", "hain": "are",
-    "kaise": "how", "kaisa": "how", "kaisi": "how",
-    "kab": "when", "kahan": "where", "kidhar": "where",
-    "kon": "who", "kaun": "who", "kyun": "why",
-    "kitna": "how many", "kitne": "how many", "kitni": "how many",
-    "batao": "tell", "bata": "tell", "bataen": "tell", "bataye": "tell", "batayen": "tell",
-    "btayen": "tell", "btaye": "tell", "btao": "tell", "bta": "tell",
-    "karo": "do", "karna": "do", "kare": "do", "karein": "do", "kar": "do", "kr": "do", "krna": "do",
-    "naam": "name", "umar": "age", "kaam": "work",
-}
-# Roman Urdu words that carry no retrieval content (pronouns, the
-# "answer in Roman Urdu" instruction itself, politeness, tense).
-_ROMAN_URDU_FILLER = frozenset({
-    "mujha", "mujhe", "ma", "mein", "roman", "urdu",
-    "ye", "yeh", "wo", "woh", "mera", "meri", "mere",
-    "tum", "tumhara", "tumhari", "tumhare", "aap", "aapka", "aapki", "apka", "apki",
-    "ka", "ki", "ke", "ko", "se", "bhi", "aur", "de", "lo", "k",
-    "tha", "thi", "hoon", "hun", "ho", "raha", "rahi", "rahe", "rha", "rhi", "rhe",
-    "kuch", "koi", "sab", "kabhi", "abhi", "phir", "bohat", "bahut", "zyada",
-    "acha", "achha", "theek", "nahi", "nahin", "sakta", "sakti", "sakte",
-    "hoga", "hogi", "honge", "kis", "kisko", "kisne",
-})
-
-
-def gloss_query_for_retrieval(query: str) -> str:
-    """English gloss of a Roman Urdu question, for retrieval only.
-
-    English questions pass through unchanged. A Roman Urdu question
-    has its question words mapped to English and its filler dropped,
-    so both the vector search and the keyword half of the reranker see
-    (nearly) the same question as the English equivalent. The ORIGINAL
-    question is still the one the prompt answers — only retrieval uses
-    the gloss. Falls back to the original query on any failure, or when
-    the gloss would come out empty (for example a pure Urdu-script
-    question, which has no Latin words to gloss).
-    """
-    try:
-        from app.services.rag_agent import detect_user_language
-        if detect_user_language(query) != "ur":
-            return query
-    except Exception:
-        return query
-    words = re.findall(r"[a-z0-9]+", (query or "").lower())
-    glossed: List[str] = []
-    for word in words:
-        if word in _ROMAN_URDU_GLOSS:
-            glossed.extend(_ROMAN_URDU_GLOSS[word].split())
-        elif word in _ROMAN_URDU_FILLER:
-            continue
-        else:
-            glossed.append(word)
-    result = " ".join(glossed).strip()
-    return result or query
 
 
 def collection_name_for_agent(agent_id: str) -> str:

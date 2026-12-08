@@ -7,6 +7,13 @@ from typing import List, Dict, Any, Optional, Set
 import httpx
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from app.config import settings
+from app.services.language import (
+    ENGLISH_REFUSAL,
+    basic_conversation_reply,
+    build_answer_system_prompt,
+    gloss_query_for_retrieval,
+    question_with_english_gloss,
+)
 from app.services.vector_store import vector_store_service
 from app.services.storage import storage_service
 from app.models.schemas import ChatResponse, DocumentSource
@@ -153,169 +160,10 @@ def clean_answer_text(text: str) -> str:
 clean_meta_prefix = clean_answer_text
 
 
-# ---------------------------------------------------------------------------
-# Answer language: mirror the user's message language
-#
-# The stored agent Language field is fixed to English, but answers now
-# follow the language the user actually wrote in: Roman Urdu (Latin-
-# script Urdu) gets a Roman Urdu answer, English gets an English answer.
-# Detection is a plain word-list match — no new dependencies. Mixed
-# Roman Urdu/English messages answer in Roman Urdu. When nothing
-# matches, default to English (the previous behaviour).
-# ---------------------------------------------------------------------------
-
-_ROMAN_URDU_WORDS = frozenset({
-    "kya", "kiya", "hai", "hain", "mera", "meri", "mere", "ye", "yeh", "wo", "woh",
-    "kaise", "kaisa", "kaisi", "batao", "bata", "bataen", "bataye", "batayen",
-    "btayen", "btaye", "btao", "bta",
-    "shukriya", "salaam", "salam", "aoa", "mujhe", "mujha", "tum", "tumhara",
-    "tumhari", "tumhare", "aap", "aapka", "aapki", "apka", "apki",
-    "ka", "ki", "ke", "ko", "mein", "ma", "hoon", "hun", "ho", "tha", "thi",
-    "karo", "karna", "kare", "karein", "kar", "kr", "krna", "kyun", "kab", "kahan",
-    "kidhar", "kon", "kaun", "acha", "achha", "theek", "nahi", "nahin",
-    "bhi", "aur", "se", "kis", "kisko", "kisne", "de", "lo", "ja", "aa",
-    "raha", "rahi", "rahe", "rha", "rhi", "rhe", "gaya", "gayi", "gaye", "chahiye", "sakta",
-    "sakti", "sakte", "hoga", "hogi", "honge", "naam", "umar", "kaam",
-    "allah", "hafiz", "khuda", "kuch", "koi", "sab", "kabhi", "abhi",
-    "aaj", "kal", "phir", "bohat", "bahut", "zyada",
-    # Common chat spelling variants (Qadir's real spellings, 2026-12-08).
-    # Collision words stay excluded on purpose: "main", "the", "do",
-    # "par", and "ha" (laughter false-positive risk).
-    "kesa", "kesy", "kaisay", "mjhy", "mujhy", "kia", "nhi", "chahye",
-    "bht", "boht", "thk", "jab", "tab", "konsa", "konsi", "kitna",
-    "kitni", "kiun", "idhar", "udhar",
-})
-_URDU_SCRIPT_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
-
-
-def detect_user_language(text: str) -> str:
-    """Return "ur" when the message is Roman Urdu (or Urdu script), else "en"."""
-    if not text:
-        return "en"
-    if _URDU_SCRIPT_RE.search(text):
-        return "ur"
-    words = set(re.findall(r"[a-z]+", text.lower()))
-    if words & _ROMAN_URDU_WORDS:
-        return "ur"
-    return "en"
-
-
-def language_note_for(language: str) -> str:
-    """System-prompt language instruction for a detected language."""
-    if language == "ur":
-        return ("Answer in Roman Urdu — Urdu written in the Latin alphabet, "
-                "the way people type it in chat (for example 'mera naam kya hai'). "
-                "Write your whole answer in Roman Urdu, not in Urdu script and not in English. "
-                "IMPORTANT — do NOT translate loosely: FIRST compose the full, complete answer from "
-                "the Facts exactly as you would in English — start with what the thing IS (its purpose "
-                "or definition), then include EVERY relevant fact in the same order and with the same "
-                "completeness. THEN render that SAME complete answer in Roman Urdu. Never drop, shorten, "
-                "reorder, or summarise away facts when switching language. Technical and product names "
-                "(PushMsgs, React, Tailwind, Node.js, Express, PostgreSQL, Redis, and any other name "
-                "from the Facts) must stay in English EXACTLY as written — never transliterate, "
-                "translate, or split them (never write 'React act' for React). "
-                "Write PROFESSIONAL Roman Urdu: use standard, consistent spellings throughout the "
-                "whole answer (hai, kya, kaise, mein, aap, karna, hota, chahiye, batao, samajh, "
-                "asaan) — never mix random spelling variants in one answer. Use natural, correct "
-                "Roman Urdu word order and grammar; never write garbled or awkward sentences. Do "
-                "not use Urdu script, and do not mix in English sentences (single English technical "
-                "words and names are fine). "
-                "STYLE EXAMPLE ONLY (copy this style, not its facts — always answer from the Facts, "
-                "never from this example): Q: 'PushMsg kya hai?' A: 'PushMsgs ek self-hosted web "
-                "push notification platform hai. Is se website owners apni website connect karke "
-                "subscribers ko notifications bhej sakte hain, ek hi dashboard se.'")
-    return "Answer in English."
-
-
-def refusal_for(language: str) -> str:
-    """The 'no information' refusal in the answer language."""
-    if language == "ur":
-        return "Mere paas is ke baare mein maloomat nahi hai."
-    return "I do not have that information."
-
-
-# ---------------------------------------------------------------------------
-# Roman Urdu two-pass: compose in English, then translate
-#
-# The 7B model generates garbled Roman Urdu when asked to compose in it
-# directly (wrong verb forms, broken word order), even with the style
-# guide above. So Roman Urdu answers are built in two passes: pass 1
-# composes the answer in ENGLISH from the Facts (the normal prompt,
-# without the Roman Urdu rendering instruction), pass 2 translates that
-# finished English answer into professional Roman Urdu with the
-# dedicated prompt below. English answers stay single-pass. Trade-off
-# (owner's order: accuracy first, speed later): a Roman Urdu answer
-# costs two model calls, so it takes roughly twice as long.
-# ---------------------------------------------------------------------------
-
-# Speed caps (2026-12-08): Roman Urdu answers cost two model calls on
-# an 8GB CPU-only server, so both passes get a hard output cap. 400
-# tokens is far above a short 2-4 line answer (~80 tokens) and still
-# allows a full commands list (~10-15 items with descriptions, plus
-# translation headroom), while stopping runaway generation. English
-# answers keep the previous 512 cap, unchanged.
+# Hard output cap for one answer. 512 tokens is far above a short
+# answer and still allows a full commands list, while stopping runaway
+# generation on the CPU-only server.
 DEFAULT_MAX_TOKENS = 512
-ROMAN_URDU_MAX_TOKENS = 400
-
-# Shared by every answer prompt (RAG, streaming, agent mode). The
-# brevity/minimal-draft pressure must never turn an answer into a
-# copied document fragment (e.g. a CV header line) instead of prose.
-COMPLETE_SENTENCES_RULE = (
-    "COMPLETE SENTENCES (MUST FOLLOW): Always answer in complete, "
-    "proper sentences in your own words. NEVER copy raw lines or "
-    "fragments from the Facts verbatim — no headers, no contact "
-    "lines, no '|' separated text, no symbol dumps. If the Facts "
-    "contain a header or fragment, turn it into a proper sentence. "
-    "Short means short COMPLETE sentences, never fragments."
-)
-
-# Appended to the pass-1 system prompt for Roman Urdu questions only:
-# a minimal English draft is faster to generate AND faster to
-# translate, so pass 1 must not pad the answer.
-ROMAN_URDU_DRAFT_NOTE = (
-    " SPEED: This English draft will be translated into Roman Urdu "
-    "next, so keep it MINIMAL: for a simple question, 2-4 short "
-    "COMPLETE sentences at most and only what was asked; for a list "
-    "or commands question, keep every item but one short line per "
-    "item. Minimal means few short complete sentences, still proper "
-    "sentences in your own words — never fragments, headers, contact "
-    "lines, or copied raw lines from the Facts. No extra facts, no "
-    "repetition, no closing summary."
-)
-
-ROMAN_URDU_TRANSLATION_SYSTEM_PROMPT = (
-    "You are a professional English-to-Roman-Urdu translator. "
-    "Translate the given English answer into professional Roman Urdu "
-    "(Urdu written in the Latin alphabet).\n"
-    "STRICT RULES (MUST FOLLOW):\n"
-    "1. Translate ONLY: keep the same facts, the same order, and about "
-    "the same length. Add nothing, drop nothing, and do not answer any "
-    "question yourself.\n"
-    "2. Write professional Roman Urdu with standard spellings (hai, kya, "
-    "kaise, mein, aap), natural word order, and short clear sentences. "
-    "One idea per sentence, subject first.\n"
-    "3. Grammar: use 'hai/hain' for the present; use 'kiya hai', "
-    "'banaya hai', or 'istemal kiya gaya hai' for completed work. NEVER "
-    "end a sentence with 'hota hai' unless describing a general habit.\n"
-    "4. Preserve EXACTLY, without translating or transliterating: "
-    "technical and product names (PushMsgs, React, YOLOv8, PyQt, "
-    "Flutter, Firebase, and any other name in the text), backtick code "
-    "spans, markdown links and URLs, and the numbered/bullet list "
-    "structure including its numbering.\n"
-    "5. Output ONLY the Roman Urdu translation. No preamble, no "
-    "explanation, no English sentences.\n"
-    "6. COMPLETE SENTENCES: The output must be complete, proper "
-    "Roman Urdu sentences in your own words. If the draft contains "
-    "a fragment, header, contact line, '|' separated text, or symbol "
-    "dump, do NOT pass it through unchanged — render it as a proper "
-    "complete Roman Urdu sentence. Short means short COMPLETE "
-    "sentences, never fragments.\n"
-    "Example: English: 'Ghulam Qadir developed Vision X using Python "
-    "and YOLOv8. He has experience in AI application development.' "
-    "Roman Urdu: 'Ghulam Qadir ne Python aur YOLOv8 istemal karke "
-    "Vision X banaya hai. Unhein AI application development ka "
-    "experience hai.'"
-)
 
 
 def _extract_llm_text(result) -> str:
@@ -332,132 +180,6 @@ def _extract_llm_text(result) -> str:
                 parts.append(part)
         return "\n".join(parts) if parts else str(content)
     return str(content) if content else ""
-
-
-def _translation_messages(english_text: str):
-    return [
-        SystemMessage(content=ROMAN_URDU_TRANSLATION_SYSTEM_PROMPT),
-        HumanMessage(content=f"Translate this answer into Roman Urdu:\n\n{english_text}"),
-    ]
-
-
-async def translate_to_roman_urdu(llm, english_text: str) -> str:
-    """Pass 2: translate a finished English answer into Roman Urdu."""
-    result = await llm.ainvoke(_translation_messages(english_text))
-    return _extract_llm_text(result).strip()
-
-
-async def stream_translate_to_roman_urdu(llm, english_text: str):
-    """Pass 2 (streaming): yield Roman Urdu translation tokens live."""
-    async for chunk in llm.astream(_translation_messages(english_text)):
-        token = _chunk_text(chunk)
-        if token:
-            yield token
-
-
-# ---------------------------------------------------------------------------
-# Basic conversation (greetings / small talk)
-#
-# A greeting has no relevant document chunks, so without this the strict
-# RAG path answers "I do not have that information." even to "hello".
-# Matching is exact/near-exact on the WHOLE short message only: the
-# message is lowercased and stripped of punctuation, spaces and
-# apostrophes, then compared against a small fixed set. A longer message
-# that merely contains "hello" does not match and still goes through
-# RAG. Nothing here mentions documents, and no document question is
-# ever answered here. Note "what is my name" (about the USER) is
-# deliberately NOT in these sets: it must go through RAG/documents.
-# ---------------------------------------------------------------------------
-
-_GREETINGS = {
-    "hi", "hello", "hey", "heythere", "hithere", "hellothere",
-    "salaam", "salam", "salamalaikum", "assalamoalaikum", "aoa",
-    "goodmorning", "goodafternoon", "goodevening",
-}
-_HOW_ARE_YOU = {
-    "howareyou", "howareyoutoday", "howareyoudoing", "howareyoudoingtoday",
-}
-_WHO_ARE_YOU = {
-    "whoareyou", "whatisyourname", "whatsyourname",
-}
-_WHAT_CAN_YOU_DO = {
-    "whatcanyoudo", "whatcanyouhelpwith", "whatcanyouhelpme",
-    "howcanyouhelpme", "howcanyouhelp",
-}
-_THANKS = {
-    "thankyou", "thanks", "thanksalot", "thankyousomuch",
-    "thankyouverymuch", "shukriya",
-}
-_FAREWELL = {
-    "bye", "goodbye", "allahhafiz", "khudahafiz",
-}
-
-
-def _normalize_basic_message(text: str) -> str:
-    """Canonical form of a message for basic-conversation matching."""
-    text = (text or "").strip().lower()
-    return re.sub(r"[^a-z0-9]+", "", text)
-
-
-def _short_description(desc: str) -> str:
-    """First sentence of the agent description, when short enough to quote."""
-    desc = (desc or "").strip()
-    if not desc:
-        return ""
-    first = desc.split(". ")[0].strip()
-    if first and not first.endswith("."):
-        first += "."
-    return first if first and len(first) <= 200 else ""
-
-
-def basic_conversation_reply(message: str, agent_name: str = "",
-                             agent_greeting: str = "",
-                             agent_description: str = "") -> Optional[str]:
-    """Short direct reply for a basic greeting / small-talk message.
-
-    Returns the reply string, or None when the message is not a basic
-    conversation message (the caller then runs the normal RAG path).
-    """
-    key = _normalize_basic_message(message)
-    if not key:
-        return None
-    name = (agent_name or "").strip() or "AI Assistant"
-    # Greetings mirror the user's language: Roman Urdu in, Roman Urdu out.
-    lang = detect_user_language(message)
-    if key in _GREETINGS:
-        greeting = (agent_greeting or "").strip()
-        if greeting:
-            return greeting
-        if lang == "ur":
-            return "Salaam! Main aapki kaise madad kar sakta hoon?"
-        return "Hello! How can I help you today?"
-    if key in _HOW_ARE_YOU:
-        if lang == "ur":
-            return "Main theek hoon, shukriya! Aap batayein, main aapki kaise madad kar sakta hoon?"
-        return "I'm doing well, thank you! How can I help you today?"
-    if key in _WHO_ARE_YOU:
-        if lang == "ur":
-            return f"Main {name} hoon, aik AI assistant. Main aapki kaise madad kar sakta hoon?"
-        desc = _short_description(agent_description)
-        if desc:
-            return f"I am {name}. {desc}"
-        return f"I am {name}, an AI assistant. How can I help you today?"
-    if key in _WHAT_CAN_YOU_DO:
-        if lang == "ur":
-            return "Main aapke sawalon ke jawab de sakta hoon aur maloomat mein madad kar sakta hoon. Aap kya janna chahte hain?"
-        desc = _short_description(agent_description)
-        if desc:
-            return desc
-        return "I can answer questions and help with information. What would you like to know?"
-    if key in _THANKS:
-        if lang == "ur":
-            return "Koi baat nahi! Aur kuch chahiye to batayein."
-        return "You're welcome! Is there anything else I can help with?"
-    if key in _FAREWELL:
-        if lang == "ur":
-            return "Allah Hafiz! Aapka din acha guzre!"
-        return "Goodbye! Have a great day!"
-    return None
 
 
 class RAGAgentService:
@@ -480,8 +202,7 @@ class RAGAgentService:
                 temperature=temperature,
                 base_url=settings.OLLAMA_BASE_URL.rstrip("/"),
                 # keep_alive: the model stays loaded for 30 minutes, so
-                # pass 2 of a Roman Urdu answer (and the next question)
-                # never pays a model-reload cost.
+                # the next question never pays a model-reload cost.
                 keep_alive="30m",
                 num_ctx=4096,
                 num_predict=num_predict,
@@ -510,10 +231,8 @@ class RAGAgentService:
         # comes later. The same pinned value reaches agent mode, which
         # reuses the LLM built here.
         temperature = 0.1
-        # Answer language mirrors the user's message (Roman Urdu in ->
-        # Roman Urdu out); the stored agent Language field is ignored
-        # for answers on purpose (owner's order, 2026-12-08).
-        language = detect_user_language(question)
+        # Roman Urdu questions are understood (and glossed for
+        # retrieval), but final answers are always English.
         instructions = agent_config.get("instructions") or ""
         agent_name = agent_config.get("name") or "AI Assistant"
 
@@ -530,9 +249,7 @@ class RAGAgentService:
             return ChatResponse(response=basic_reply, sources=[], agent_steps=[])
 
         llm = self._get_llm(
-            provider=provider, model=model, temperature=temperature,
-            num_predict=(ROMAN_URDU_MAX_TOKENS if language == "ur"
-                         else DEFAULT_MAX_TOKENS))
+            provider=provider, model=model, temperature=temperature)
         if not llm:
             msg = ("The self-hosted Ollama service is not available. "
                    "Please check that Ollama is running on the server and that the model "
@@ -564,7 +281,8 @@ class RAGAgentService:
                 from app.services.tenant_vector_store import tenant_vector_store
                 docs = tenant_vector_store.similarity_search(agent_id, question, k=settings.RETRIEVAL_K)
             else:
-                docs = vector_store_service.similarity_search(question, k=settings.RETRIEVAL_K)
+                docs = vector_store_service.similarity_search(
+                    gloss_query_for_retrieval(question), k=settings.RETRIEVAL_K)
         except Exception as e:
             logger.error(f"[RAG] Knowledge retrieval failed for agent={agent_id}: {e}", exc_info=True)
             docs = []
@@ -596,7 +314,7 @@ class RAGAgentService:
             seen_names = set()
             for doc in docs:
                 content = (doc.page_content or "").strip()
-                if content:
+                if content and content not in context_parts:
                     context_parts.append(content)
                 if show_citations:
                     name = (doc.metadata or {}).get("document_name") or "Document"
@@ -609,45 +327,21 @@ class RAGAgentService:
                             snippet=content[:200],
                         ))
 
-        # 2. Build prompt from the agent's own instructions and language.
-        # Roman Urdu two-pass: pass 1 composes in English (no Roman Urdu
-        # rendering instruction); the finished answer is translated in
-        # pass 2 below. English answers are single-pass, unchanged.
-        compose_language = "en" if language == "ur" else language
-        lang_note = language_note_for(compose_language)
-        refusal_sentence = refusal_for(compose_language)
-        custom = f"\nAgent instructions: {instructions}" if instructions else ""
-
+        # 2. Build the shared English-answer prompt. Roman Urdu is
+        # understood as input, never used for the final answer.
         if not context_parts:
-            # Strictly no knowledge available for this chatbot
-            refusal = refusal_for(language)
             return ChatResponse(
-                response=refusal,
+                response=ENGLISH_REFUSAL,
                 sources=[],
                 agent_steps=[]
             )
 
         context_text = "\n\n".join(context_parts)
-        system_prompt = (
-            f"You are {agent_name}, a professional and helpful assistant.\n"
-            f"{custom}\n"
-            f"{lang_note}\n"
-            "STRICT RULES (MUST FOLLOW):\n"
-            "1. Answer using ONLY the Facts provided below. Do not invent names, dates, numbers, skills or details that are not in the Facts, and do not answer from general knowledge when the Facts do not cover the question.\n"
-            f"2. Say '{refusal_sentence}' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
-            "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
-            "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
-            "5. Format cleanly with short paragraphs or bullet points.\n"
-            "6. Answer directly and precisely: start with the answer itself. No preamble, no repeating the question, no hedging words ('maybe', 'possibly', 'it seems', 'it appears', 'likely'), and no roundabout explanation. If the answer is short, keep it short — a few words or one sentence when that is all the Facts support. Keep the answer as short as the question allows: a simple 'what is X' question gets a short 2-4 line definition. Answer ONLY what was asked; do NOT volunteer extra facts (repository names, server IPs, the full tech stack, related features) unless the question asks for them — completeness means covering what was asked fully, not listing everything in the Facts. A question that asks for a list or commands still gets the full list.\n"
-            "7. When the answer contains multiple points, put each point on its own line. For steps, number them (1. 2. 3.); for other points, start each line with '- '. Never join points with '•' on one line and never write a list as one running sentence.\n"
-            "8. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.\n"
-            "9. When the answer includes a URL or link, write it as a markdown link [text](url) (for example [PushMsgs dashboard](https://pushmsgs.duckdns.org)) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
-            "10. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing.\n"
-            f"{COMPLETE_SENTENCES_RULE}"
+        system_prompt = build_answer_system_prompt(agent_name, instructions)
+        user_prompt = (
+            f"Facts:\n{context_text}\n\n"
+            f"Question:\n{question_with_english_gloss(question)}"
         )
-        if language == "ur":
-            system_prompt += ROMAN_URDU_DRAFT_NOTE
-        user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
 
         messages = [SystemMessage(content=system_prompt)]
 
@@ -663,37 +357,12 @@ class RAGAgentService:
 
         # 3. Direct LLM invocation
         try:
-            used_model = model or settings.get_active_model()
             agent_steps.append("Generating answer...")
             result = await llm.ainvoke(messages)
 
-            output_text = ""
-            if isinstance(result.content, str):
-                output_text = result.content
-            elif isinstance(result.content, list):
-                parts = []
-                for p in result.content:
-                    if isinstance(p, dict) and p.get("text"):
-                        parts.append(p["text"])
-                    elif isinstance(p, str):
-                        parts.append(p)
-                output_text = "\n".join(parts) if parts else str(result.content)
-
-            output_text = clean_meta_prefix(output_text.strip())
-            if not output_text or output_text == refusal_for("en"):
-                # Empty output / English refusal draft: answer with the
-                # mirrored refusal directly, no translation call needed.
-                output_text = refusal_for(language)
-            elif language == "ur":
-                # Pass 2: translate the finished English answer. The
-                # FINAL Roman Urdu text is what is returned (and saved
-                # by the caller), never the English draft.
-                try:
-                    translated = await translate_to_roman_urdu(llm, output_text)
-                    if translated:
-                        output_text = translated
-                except Exception as e:
-                    logger.warning(f"[RAG] Roman Urdu translation failed, keeping English draft: {e}")
+            output_text = clean_meta_prefix(_extract_llm_text(result).strip())
+            if not output_text:
+                output_text = ENGLISH_REFUSAL
 
             if not agent_id:
                 storage_service.increment_questions()
@@ -733,7 +402,6 @@ class RAGAgentService:
         """
         agent_config = agent_config or {}
         temperature = 0.1
-        language = detect_user_language(question)
         instructions = agent_config.get("instructions") or ""
         agent_name = agent_config.get("name") or "AI Assistant"
         mode = agent_config.get("mode") or "rag"
@@ -749,10 +417,7 @@ class RAGAgentService:
 
         llm = self._get_llm(provider=agent_config.get("provider"),
                             model=agent_config.get("model"),
-                            temperature=temperature,
-                            num_predict=(ROMAN_URDU_MAX_TOKENS
-                                         if language == "ur"
-                                         else DEFAULT_MAX_TOKENS))
+                            temperature=temperature)
         if not llm:
             yield ("The self-hosted Ollama service is not available. "
                    "Please check that Ollama is running on the server and that the model "
@@ -781,7 +446,8 @@ class RAGAgentService:
                 from app.services.tenant_vector_store import tenant_vector_store
                 docs = tenant_vector_store.similarity_search(agent_id, question, k=settings.RETRIEVAL_K)
             else:
-                docs = vector_store_service.similarity_search(question, k=settings.RETRIEVAL_K)
+                docs = vector_store_service.similarity_search(
+                    gloss_query_for_retrieval(question), k=settings.RETRIEVAL_K)
         except Exception as e:
             logger.error(f"[RAG] Knowledge retrieval failed for agent={agent_id}: {e}", exc_info=True)
             docs = []
@@ -798,43 +464,21 @@ class RAGAgentService:
         if docs:
             for doc in docs:
                 content = (doc.page_content or "").strip()
-                if content:
+                if content and content not in context_parts:
                     context_parts.append(content)
 
-        # 2. Build prompt from the agent's own instructions and language.
-        # (System prompt copied verbatim from answer_question — keep in sync.)
-        # Roman Urdu two-pass: pass 1 composes in English below; pass 2
-        # streams the Roman Urdu translation. English streams as before.
-        compose_language = "en" if language == "ur" else language
-        lang_note = language_note_for(compose_language)
-        refusal_sentence = refusal_for(compose_language)
-        custom = f"\nAgent instructions: {instructions}" if instructions else ""
-
+        # 2. Build the same shared English-answer prompt used by
+        # answer_question, so streaming cannot drift from normal chat.
         if not context_parts:
-            yield refusal_for(language)
+            yield ENGLISH_REFUSAL
             return
 
         context_text = "\n\n".join(context_parts)
-        system_prompt = (
-            f"You are {agent_name}, a professional and helpful assistant.\n"
-            f"{custom}\n"
-            f"{lang_note}\n"
-            "STRICT RULES (MUST FOLLOW):\n"
-            "1. Answer using ONLY the Facts provided below. Do not invent names, dates, numbers, skills or details that are not in the Facts, and do not answer from general knowledge when the Facts do not cover the question.\n"
-            f"2. Say '{refusal_sentence}' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
-            "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
-            "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
-            "5. Format cleanly with short paragraphs or bullet points.\n"
-            "6. Answer directly and precisely: start with the answer itself. No preamble, no repeating the question, no hedging words ('maybe', 'possibly', 'it seems', 'it appears', 'likely'), and no roundabout explanation. If the answer is short, keep it short — a few words or one sentence when that is all the Facts support. Keep the answer as short as the question allows: a simple 'what is X' question gets a short 2-4 line definition. Answer ONLY what was asked; do NOT volunteer extra facts (repository names, server IPs, the full tech stack, related features) unless the question asks for them — completeness means covering what was asked fully, not listing everything in the Facts. A question that asks for a list or commands still gets the full list.\n"
-            "7. When the answer contains multiple points, put each point on its own line. For steps, number them (1. 2. 3.); for other points, start each line with '- '. Never join points with '•' on one line and never write a list as one running sentence.\n"
-            "8. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.\n"
-            "9. When the answer includes a URL or link, write it as a markdown link [text](url) (for example [PushMsgs dashboard](https://pushmsgs.duckdns.org)) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
-            "10. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing.\n"
-            f"{COMPLETE_SENTENCES_RULE}"
+        system_prompt = build_answer_system_prompt(agent_name, instructions)
+        user_prompt = (
+            f"Facts:\n{context_text}\n\n"
+            f"Question:\n{question_with_english_gloss(question)}"
         )
-        if language == "ur":
-            system_prompt += ROMAN_URDU_DRAFT_NOTE
-        user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
 
         messages = [SystemMessage(content=system_prompt)]
 
@@ -848,23 +492,11 @@ class RAGAgentService:
 
         messages.append(HumanMessage(content=user_prompt))
 
-        # 3. Generate. English: stream tokens through the holdback as
-        # before. Roman Urdu: run pass 1 (English compose) to
-        # completion first (typing dots show meanwhile), then stream
-        # pass 2 translation tokens live. The caller saves the
-        # accumulated yielded text, i.e. the final Roman Urdu answer.
+        # 3. Stream the single English answer directly. Roman Urdu
+        # questions do not wait for a second translation pass.
         try:
-            if language == "ur":
-                draft = clean_meta_prefix(
-                    _extract_llm_text(await llm.ainvoke(messages)).strip())
-                if not draft or draft == refusal_for("en"):
-                    yield refusal_for(language)
-                    return
-                async for token in stream_translate_to_roman_urdu(llm, draft):
-                    yield token
-            else:
-                async for token in _stream_cleaned(llm, messages):
-                    yield token
+            async for token in _stream_cleaned(llm, messages):
+                yield token
         except Exception as e:
             error_str = str(e)
             if "429" in error_str or "quota" in error_str.lower():

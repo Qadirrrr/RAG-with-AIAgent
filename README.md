@@ -2,10 +2,10 @@
 
 Self-hosted AI chatbot platform that answers from your uploaded documents.
 Embed it on a website with the chat widget. Ollama-only: no OpenAI/Gemini, no Docker.
-- Document chatbots with streaming answers in English and Roman Urdu
+- Document chatbots that understand English and Roman Urdu questions and answer in English
 - Suggested questions, lead capture, and conversation history
 - Website widget and REST API
-**Stack:** React 18, Vite 6, Tailwind CSS 3, FastAPI, LangChain, ChromaDB, PostgreSQL, Ollama (`qwen2.5:7b` + `bge-m3`).
+**Stack:** React 18, Vite 6, Tailwind CSS 3, FastAPI, LangChain, ChromaDB, PostgreSQL, Ollama (default `qwen2.5:7b` + `bge-m3`; `qwen2.5:14b` is supported when pulled and configured on a larger server).
 **Requirements:** Ubuntu 22.04/24.04, 2 vCPU, 8 GB RAM minimum, 40 GB disk, and a domain pointed to the server. Replace `your-domain.com` below with your domain.
 
 ## Deploy

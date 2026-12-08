@@ -8,6 +8,12 @@ from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
 from app.config import settings
 from app.services.document_loader import document_loader_service
+from app.services.language import (
+    ENGLISH_REFUSAL,
+    build_answer_system_prompt,
+    gloss_query_for_retrieval,
+    question_with_english_gloss,
+)
 from app.services.vector_store import vector_store_service
 
 logger = logging.getLogger("rag_service")
@@ -89,34 +95,26 @@ class RAGService:
 
         # 1. Retrieve relevant chunks
         try:
-            docs = vector_store_service.similarity_search(question, k=settings.RETRIEVAL_K)
+            docs = vector_store_service.similarity_search(
+                gloss_query_for_retrieval(question), k=settings.RETRIEVAL_K)
         except Exception as e:
             logger.error(f"Retrieval failed: {e}", exc_info=True)
             docs = []
 
-        # 2. Build prompt
+        # 2. Build the shared English-answer prompt. Roman Urdu is
+        # understood as input, never used for the final answer.
         if docs:
             context = "\n\n".join(
-                (d.page_content or "").strip() for d in docs if (d.page_content or "").strip()
+                (d.page_content or "").strip()
+                for d in docs if (d.page_content or "").strip()
             )
-            system_msg = (
-                "You are a professional and helpful assistant.\n"
-                "STRICT RULES (MUST FOLLOW):\n"
-                "1. Answer ONLY and EXCLUSIVELY using the Facts provided below.\n"
-                "2. If the question cannot be answered directly from the Facts below, you MUST say: 'I do not have that information.'\n"
-                "3. NEVER use general world knowledge, assumptions, or facts outside the provided Facts.\n"
-                "4. Include exact names, numbers, dates, and details from the Facts.\n"
-                "5. Answer directly. NEVER start with 'Based on', 'According to', 'From the', 'Using the', or mention 'facts/context/source'.\n"
-                "6. Format with short paragraphs or bullet points."
+            system_msg = build_answer_system_prompt("AI Assistant")
+            user_content = (
+                f"Facts:\n{context}\n\n"
+                f"Question:\n{question_with_english_gloss(question)}"
             )
-            user_content = f"Facts:\n{context}\n\nQuestion:\n{question}"
         else:
-            system_msg = (
-                "You are a helpful assistant. "
-                "No documents have been uploaded yet, or the question is unrelated to available data. "
-                "Politely tell the user you do not have information to answer this question."
-            )
-            user_content = question
+            return ENGLISH_REFUSAL
 
         messages = [SystemMessage(content=system_msg)]
         for msg in (history or [])[-6:]:
@@ -130,7 +128,7 @@ class RAGService:
         try:
             result = await llm.ainvoke(messages)
             text = result.content if isinstance(result.content, str) else str(result.content)
-            return _clean(text.strip()) or "I do not have that information."
+            return _clean(text.strip()) or ENGLISH_REFUSAL
         except Exception as e:
             err = str(e)
             logger.error(f"LLM call failed: {err}", exc_info=True)

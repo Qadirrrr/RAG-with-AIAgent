@@ -64,20 +64,26 @@ export default function Agents() {
   const [formError, setFormError] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [pulledModels, setPulledModels] = useState(null);
+  const [defaultModel, setDefaultModel] = useState('qwen2.5:7b');
 
   const loadModels = useCallback(async () => {
     try {
       const data = await apiService.getOllamaModels();
       const list = Array.isArray(data?.models) ? data.models : [];
-      setPulledModels(list.length ? list : [data?.default || 'qwen2.5:7b']);
+      const fallback = data?.default || 'qwen2.5:7b';
+      setDefaultModel(fallback);
+      setPulledModels(list.length ? list : [fallback]);
+      return fallback;
     } catch {
+      setDefaultModel('qwen2.5:7b');
       setPulledModels(['qwen2.5:7b']);
+      return 'qwen2.5:7b';
     }
   }, []);
 
   useEffect(() => {
-    if (showModal) loadModels();
-  }, [showModal, loadModels]);
+    loadModels();
+  }, [loadModels]);
 
   const load = useCallback(async () => {
     if (!selectedId) {
@@ -101,9 +107,10 @@ export default function Agents() {
     load();
   }, [load]);
 
-  const openCreate = () => {
+  const openCreate = async () => {
+    const model = await loadModels();
     setEditing(null);
-    setForm(getEmptyForm());
+    setForm({ ...getEmptyForm(), model: model || defaultModel });
     setFormError(null);
     setShowModal(true);
   };
@@ -368,8 +375,11 @@ export default function Agents() {
               <div>
                 <label className={labelCls}>Model</label>
                 {(() => {
-                  const options =
-                    pulledModels && pulledModels.length ? pulledModels : ['qwen2.5:7b'];
+                  const baseOptions =
+                    pulledModels && pulledModels.length ? pulledModels : [defaultModel];
+                  const options = baseOptions.includes(form.model)
+                    ? baseOptions
+                    : [form.model, ...baseOptions];
                   return (
                     <select
                       className={inputCls}

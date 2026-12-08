@@ -224,14 +224,13 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
     workspace_id = agent_config.get("workspace_id") or ""
     show_citations = bool(agent_config.get("show_citations"))
     agent_name = agent_config.get("name") or "AI Assistant"
-    # Answer language mirrors the user's message (Roman Urdu in ->
-    # Roman Urdu out); the stored agent Language field is ignored
-    # for answers on purpose (owner's order, 2026-12-08).
-    from app.services.rag_agent import (COMPLETE_SENTENCES_RULE,
-                                       ROMAN_URDU_DRAFT_NOTE,
-                                       detect_user_language,
-                                       language_note_for, refusal_for)
-    language = detect_user_language(question)
+    # Roman Urdu questions are understood, but final answers are
+    # always English.
+    from app.services.language import (
+        ENGLISH_REFUSAL,
+        build_answer_system_prompt,
+        question_with_english_gloss,
+    )
     instructions = agent_config.get("instructions") or ""
     max_steps = max(1, int(getattr(settings, "AGENT_MAX_STEPS", 5) or 5))
 
@@ -258,7 +257,7 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
                 seen_src = set()
                 for d in pre_docs:
                     txt = (d.page_content or "").strip()
-                    if txt:
+                    if txt and txt not in parts:
                         parts.append(txt)
                     if show_citations:
                         meta = d.metadata or {}
@@ -276,32 +275,8 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         except Exception:
             pre_context = ""
 
-    # Roman Urdu two-pass: the agent composes in English (pass 1, no
-    # Roman Urdu rendering instruction); the finished answer is
-    # translated in pass 2 below. English is single-pass, unchanged.
-    compose_language = "en" if language == "ur" else language
-    lang_note = language_note_for(compose_language)
-    refusal_sentence = refusal_for(compose_language)
-    custom = f"\nChatbot instructions: {instructions}" if instructions else ""
-    system_prompt = (
-        f"You are {agent_name}, a professional and helpful assistant."
-        f"{custom}\n"
-        f"{lang_note}\n"
-        "STRICT RULES (MUST FOLLOW):\n"
-        "1. You must answer ONLY and EXCLUSIVELY using the Facts provided or retrieved from knowledge_search.\n"
-        f"2. If the question cannot be answered directly from the provided Facts, you MUST say: '{refusal_sentence}' Do NOT attempt to answer using external or general knowledge.\n"
-        "3. NEVER use pre-trained world knowledge, general facts, or assumptions outside the Facts.\n"
-        "4. Include exact names, numbers, dates, and details from the Facts.\n"
-        "5. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
-        "6. Format cleanly with short paragraphs or bullet points. Keep the answer as short as the question allows: a simple 'what is X' question gets a short 2-4 line definition. Answer ONLY what was asked; do NOT volunteer extra facts (repository names, server IPs, the full tech stack, related features) unless the question asks for them — completeness means covering what was asked fully, not listing everything in the Facts. A question that asks for a list or commands still gets the full list.\n"
-        "7. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.\n"
-        "8. When the answer includes a URL or link, write it as a markdown link [text](url) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
-        "9. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing.\n"
-        f"{COMPLETE_SENTENCES_RULE}"
-    )
-
-    if language == "ur":
-        system_prompt += ROMAN_URDU_DRAFT_NOTE
+    system_prompt = build_answer_system_prompt(
+        agent_name, instructions, agent_mode=True)
 
     graph = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
 
@@ -313,9 +288,12 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
             elif msg.get("role") == "assistant":
                 messages.append(AIMessage(content=msg.get("content", "")))
     if pre_context:
-        messages.append(HumanMessage(content=f"Facts:\n{pre_context}\n\nQuestion:\n{question}"))
+        messages.append(HumanMessage(
+            content=f"Facts:\n{pre_context}\n\nQuestion:\n"
+                    f"{question_with_english_gloss(question)}"))
     else:
-        messages.append(HumanMessage(content=question))
+        messages.append(HumanMessage(
+            content=question_with_english_gloss(question)))
 
     # Each tool round trip costs about 2 graph steps, so the recursion
     # limit is derived from the configured max tool steps.
@@ -332,18 +310,8 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
     if out_messages:
         output_text = _extract_text(out_messages[-1].content)
     output_text = clean_meta_prefix(output_text.strip())
-    if not output_text or output_text == refusal_for("en"):
-        output_text = refusal_for(language)
-    elif language == "ur":
-        # Pass 2: translate the finished English answer; the FINAL
-        # Roman Urdu text is returned (and saved by the caller).
-        from app.services.rag_agent import translate_to_roman_urdu
-        try:
-            translated = await translate_to_roman_urdu(llm, output_text)
-            if translated:
-                output_text = translated
-        except Exception:
-            pass  # keep the English draft rather than failing the answer
+    if not output_text:
+        output_text = ENGLISH_REFUSAL
 
     return ChatResponse(
         response=output_text,
