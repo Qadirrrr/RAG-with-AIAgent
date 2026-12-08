@@ -43,6 +43,89 @@ def _keyword_tokens(text: str) -> List[str]:
     return re.findall(r"[a-z0-9]+", (text or "").lower())
 
 
+def _keyword_matches(token: str, keyword: str) -> bool:
+    """Exact or prefix match for keyword scoring.
+
+    English document words are often plural ("pushmsgs") while the
+    question uses the singular ("pushmsg"), and the same holds for
+    other forms ("command"/"commands"). A shared prefix of at least 4
+    characters counts as a match so singular/plural forms still score;
+    shorter words need an exact match, so "api" never matches "apex".
+    """
+    if token == keyword:
+        return True
+    if len(token) < 4 or len(keyword) < 4:
+        return False
+    return token.startswith(keyword) or keyword.startswith(token)
+
+
+# Roman Urdu -> English gloss for retrieval (option (a)).
+#
+# Roman Urdu question words never match English document words, so the
+# keyword half of the reranker scores ~0 for every chunk while the
+# filler words ("mujha Roman Urdu ma btayen k") also dilute the vector
+# query. Mapping the question words to English and dropping pure filler
+# makes retrieval see (nearly) the same question as its English
+# equivalent. Kept small and safe on purpose: only question words and
+# a few common nouns are mapped; every other word (product names,
+# commands, numbers) passes through unchanged.
+_ROMAN_URDU_GLOSS = {
+    "kiya": "what", "kya": "what",
+    "hai": "is", "ha": "is", "hain": "are",
+    "kaise": "how", "kaisa": "how", "kaisi": "how",
+    "kab": "when", "kahan": "where", "kidhar": "where",
+    "kon": "who", "kaun": "who", "kyun": "why",
+    "kitna": "how many", "kitne": "how many", "kitni": "how many",
+    "batao": "tell", "bata": "tell", "bataen": "tell", "bataye": "tell", "batayen": "tell",
+    "btayen": "tell", "btaye": "tell", "btao": "tell", "bta": "tell",
+    "karo": "do", "karna": "do", "kare": "do", "karein": "do", "kar": "do", "kr": "do", "krna": "do",
+    "naam": "name", "umar": "age", "kaam": "work",
+}
+# Roman Urdu words that carry no retrieval content (pronouns, the
+# "answer in Roman Urdu" instruction itself, politeness, tense).
+_ROMAN_URDU_FILLER = frozenset({
+    "mujha", "mujhe", "ma", "mein", "roman", "urdu",
+    "ye", "yeh", "wo", "woh", "mera", "meri", "mere",
+    "tum", "tumhara", "tumhari", "tumhare", "aap", "aapka", "aapki", "apka", "apki",
+    "ka", "ki", "ke", "ko", "se", "bhi", "aur", "de", "lo", "k",
+    "tha", "thi", "hoon", "hun", "ho", "raha", "rahi", "rahe", "rha", "rhi", "rhe",
+    "kuch", "koi", "sab", "kabhi", "abhi", "phir", "bohat", "bahut", "zyada",
+    "acha", "achha", "theek", "nahi", "nahin", "sakta", "sakti", "sakte",
+    "hoga", "hogi", "honge", "kis", "kisko", "kisne",
+})
+
+
+def gloss_query_for_retrieval(query: str) -> str:
+    """English gloss of a Roman Urdu question, for retrieval only.
+
+    English questions pass through unchanged. A Roman Urdu question
+    has its question words mapped to English and its filler dropped,
+    so both the vector search and the keyword half of the reranker see
+    (nearly) the same question as the English equivalent. The ORIGINAL
+    question is still the one the prompt answers — only retrieval uses
+    the gloss. Falls back to the original query on any failure, or when
+    the gloss would come out empty (for example a pure Urdu-script
+    question, which has no Latin words to gloss).
+    """
+    try:
+        from app.services.rag_agent import detect_user_language
+        if detect_user_language(query) != "ur":
+            return query
+    except Exception:
+        return query
+    words = re.findall(r"[a-z0-9]+", (query or "").lower())
+    glossed: List[str] = []
+    for word in words:
+        if word in _ROMAN_URDU_GLOSS:
+            glossed.extend(_ROMAN_URDU_GLOSS[word].split())
+        elif word in _ROMAN_URDU_FILLER:
+            continue
+        else:
+            glossed.append(word)
+    result = " ".join(glossed).strip()
+    return result or query
+
+
 def collection_name_for_agent(agent_id: str) -> str:
     safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(agent_id))
     return f"agent_{safe}"[:120]
@@ -94,13 +177,21 @@ class TenantVectorStore:
         if store is None:
             return []
 
+        # Roman Urdu questions are glossed to English for retrieval only:
+        # their question words never match English document words, so the
+        # keyword half of the reranker scores ~0 and the filler words
+        # dilute the vector query too. The gloss makes retrieval see
+        # (nearly) the same question as its English equivalent; the
+        # original question is still what the prompt answers.
+        retrieval_query = gloss_query_for_retrieval(query)
+
         # Vector retrieval with scores: Chroma's distance converts to a
         # 0..1 similarity (1 / (1 + distance)), the same formula the
         # debug search_with_scores uses. Scores feed the reranker below.
         vector_scores = {}
         try:
             scored = store.similarity_search_with_score(
-                query, k=retrieval_k, filter={"agent_id": agent_id})
+                retrieval_query, k=retrieval_k, filter={"agent_id": agent_id})
             hits = [doc for doc, _dist in scored]
             vector_scores = {
                 self._source_key(doc): 1.0 / (1.0 + max(0.0, float(dist)))
@@ -117,12 +208,12 @@ class TenantVectorStore:
                 found = {self._source_key(hit) for hit in hits}
                 if len(found) < retrieval_k:
                     merged_hits = hits + self._keyword_fallback_hits(
-                        store, agent_id, query, found, retrieval_k - len(found))
+                        store, agent_id, retrieval_query, found, retrieval_k - len(found))
             if not merged_hits:
                 return merged_hits
             if self._rerank_enabled():
                 merged_hits = self._rerank_hits(
-                    merged_hits, vector_scores, query, self._rerank_top_n())
+                    merged_hits, vector_scores, retrieval_query, self._rerank_top_n())
             return self._expand_hits_with_neighbours(store, agent_id, merged_hits)
         except Exception as e:
             print(f"Retrieval post-processing failed, returning raw hits: {e}")
@@ -237,15 +328,17 @@ class TenantVectorStore:
             vscore = vector_scores.get(self._source_key(doc), fallback_score)
             kw_score = 0.0
             if keywords:
-                counts = {}
-                for tok in _keyword_tokens(doc.page_content or ""):
-                    if tok in keywords:
-                        counts[tok] = counts.get(tok, 0) + 1
+                doc_tokens = _keyword_tokens(doc.page_content or "")
+                matched = {}
+                for kw in keywords:
+                    hits = sum(1 for tok in doc_tokens if _keyword_matches(tok, kw))
+                    if hits:
+                        matched[kw] = hits
                 # Coverage is the main signal in short chunks: a chunk
                 # containing every question word once outranks one that
                 # merely repeats a single word. Repeats add a small bonus.
-                coverage = len(counts) / len(keywords)
-                repeats = sum(1 for c in counts.values() if c >= 2)
+                coverage = len(matched) / len(keywords)
+                repeats = sum(1 for c in matched.values() if c >= 2)
                 kw_score = min(1.0, coverage + 0.05 * repeats)
                 if len(question) >= 12 and question in (doc.page_content or "").lower():
                     kw_score = min(1.0, kw_score + 0.25)
@@ -299,7 +392,9 @@ class TenantVectorStore:
                 doc = Document(page_content=text, metadata=dict(meta or {}))
                 if self._source_key(doc) in found:
                     continue
-                score = len(keywords & set(_keyword_tokens(text)))
+                doc_tokens = set(_keyword_tokens(text))
+                score = sum(1 for kw in keywords
+                            if any(_keyword_matches(tok, kw) for tok in doc_tokens))
                 if score > 0:
                     scored.append((-score,
                                    str((meta or {}).get("document_id") or ""),
@@ -466,3 +561,4 @@ class TenantVectorStore:
 
 
 tenant_vector_store = TenantVectorStore()
+

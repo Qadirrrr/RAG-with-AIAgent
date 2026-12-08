@@ -165,15 +165,16 @@ clean_meta_prefix = clean_answer_text
 # ---------------------------------------------------------------------------
 
 _ROMAN_URDU_WORDS = frozenset({
-    "kya", "hai", "hain", "mera", "meri", "mere", "ye", "yeh", "wo", "woh",
+    "kya", "kiya", "hai", "hain", "mera", "meri", "mere", "ye", "yeh", "wo", "woh",
     "kaise", "kaisa", "kaisi", "batao", "bata", "bataen", "bataye", "batayen",
-    "shukriya", "salaam", "salam", "aoa", "mujhe", "tum", "tumhara",
+    "btayen", "btaye", "btao", "bta",
+    "shukriya", "salaam", "salam", "aoa", "mujhe", "mujha", "tum", "tumhara",
     "tumhari", "tumhare", "aap", "aapka", "aapki", "apka", "apki",
-    "ka", "ki", "ke", "ko", "mein", "hoon", "hun", "ho", "tha", "thi",
-    "karo", "karna", "kare", "karein", "kar", "kyun", "kab", "kahan",
+    "ka", "ki", "ke", "ko", "mein", "ma", "hoon", "hun", "ho", "tha", "thi",
+    "karo", "karna", "kare", "karein", "kar", "kr", "krna", "kyun", "kab", "kahan",
     "kidhar", "kon", "kaun", "acha", "achha", "theek", "nahi", "nahin",
     "bhi", "aur", "se", "kis", "kisko", "kisne", "de", "lo", "ja", "aa",
-    "raha", "rahi", "rahe", "gaya", "gayi", "gaye", "chahiye", "sakta",
+    "raha", "rahi", "rahe", "rha", "rhi", "rhe", "gaya", "gayi", "gaye", "chahiye", "sakta",
     "sakti", "sakte", "hoga", "hogi", "honge", "naam", "umar", "kaam",
     "allah", "hafiz", "khuda", "kuch", "koi", "sab", "kabhi", "abhi",
     "aaj", "kal", "phir", "bohat", "bahut", "zyada",
@@ -198,7 +199,15 @@ def language_note_for(language: str) -> str:
     if language == "ur":
         return ("Answer in Roman Urdu — Urdu written in the Latin alphabet, "
                 "the way people type it in chat (for example 'mera naam kya hai'). "
-                "Write your whole answer in Roman Urdu, not in Urdu script and not in English.")
+                "Write your whole answer in Roman Urdu, not in Urdu script and not in English. "
+                "IMPORTANT — do NOT translate loosely: FIRST compose the full, complete answer from "
+                "the Facts exactly as you would in English — start with what the thing IS (its purpose "
+                "or definition), then include EVERY relevant fact in the same order and with the same "
+                "completeness. THEN render that SAME complete answer in Roman Urdu. Never drop, shorten, "
+                "reorder, or summarise away facts when switching language. Technical and product names "
+                "(PushMsgs, React, Tailwind, Node.js, Express, PostgreSQL, Redis, and any other name "
+                "from the Facts) must stay in English EXACTLY as written — never transliterate, "
+                "translate, or split them (never write 'React act' for React).")
     return "Answer in English."
 
 
@@ -750,5 +759,6 @@ async def _stream_cleaned(llm, messages):
 
 
 rag_agent_service = RAGAgentService()
+
 
 
