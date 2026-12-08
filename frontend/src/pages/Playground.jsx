@@ -23,6 +23,7 @@ export default function Playground({ onPlaygroundHeader }) {
   const [deleteTarget, setDeleteTarget]  = useState(null);   // conversation awaiting delete confirm
   const [deleting, setDeleting]          = useState(false);
   const endRef = useRef(null);
+  const streamSeq = useRef(0); // guards a stream against a newer send
 
   // Active conversation id is remembered per agent so a closed chat reopens
   // where the user left off.
@@ -195,13 +196,41 @@ export default function Playground({ onPlaygroundHeader }) {
     const userMsg = { role: 'user', content: text, timestamp: new Date().toISOString() };
     setMessages((prev) => [...prev, userMsg]);
     setSending(true);
+    // Stream the answer: the typing indicator shows only until the first
+    // token arrives, then the growing answer replaces it. streamSeq guards
+    // against a newer send stealing this stream's tokens.
+    const mySeq = ++streamSeq.current;
+    let firstToken = false;
     try {
-      const data = await apiService.chatWithAgent(selectedId, agentId, {
+      const data = await apiService.streamChatWithAgent(selectedId, agentId, {
         message: text,
         conversation_id: activeConvId,
+      }, (token) => {
+        if (streamSeq.current !== mySeq) return;
+        if (!firstToken) {
+          firstToken = true;
+          setSending(false);
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: token,
+            streaming: true,
+            timestamp: new Date().toISOString(),
+          }]);
+          return;
+        }
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (last && last.streaming) {
+            next[next.length - 1] = { ...last, content: (last.content || '') + token };
+          }
+          return next;
+        });
       });
 
-      // Set / update conversation id from response
+      if (streamSeq.current !== mySeq) return;
+
+      // Set / update conversation id from the done event
       if (data.conversation_id) {
         setActiveConvId(data.conversation_id);
         persistActiveConv(data.conversation_id);
@@ -209,28 +238,40 @@ export default function Playground({ onPlaygroundHeader }) {
         if (wasNew) loadConversations();
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: data.response || data.answer || 'No response returned.',
-          sources: data.sources || [],
-          timestamp: new Date().toISOString(),
-        },
-      ]);
+      // Stream finished: mark the answer complete (empty stream = no answer).
+      setMessages((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last && last.streaming) {
+          next[next.length - 1] = {
+            ...last,
+            streaming: false,
+            content: last.content || 'No response returned.',
+          };
+        }
+        return next;
+      });
     } catch (err) {
+      if (streamSeq.current !== mySeq) return;
       const isTimeout =
         err.code === 'ECONNABORTED' || (err.message || '').toLowerCase().includes('timeout');
       const friendlyMsg = isTimeout
         ? 'The assistant is taking longer than expected. Please try again in a moment.'
         : apiError(err, 'Something went wrong. Please try again.');
       setError(friendlyMsg);
-      setMessages((prev) => [
-        ...prev,
-        { role: 'assistant', content: friendlyMsg, timestamp: new Date().toISOString() },
-      ]);
+      setMessages((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last && last.streaming) {
+          // Replace the partial streamed answer with the error.
+          next[next.length - 1] = { ...last, streaming: false, content: friendlyMsg };
+        } else {
+          next.push({ role: 'assistant', content: friendlyMsg, timestamp: new Date().toISOString() });
+        }
+        return next;
+      });
     } finally {
-      setSending(false);
+      if (streamSeq.current === mySeq) setSending(false);
     }
   };
 

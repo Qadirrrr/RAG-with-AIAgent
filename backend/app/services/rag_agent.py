@@ -467,5 +467,208 @@ class RAGAgentService:
                 agent_steps=[]
             )
 
+    async def stream_answer(self, question: str, history: List[Dict[str, str]] = None,
+                            agent_config: Optional[Dict[str, Any]] = None,
+                            agent_id: Optional[str] = None):
+        """Yield cleaned answer tokens as they arrive (async generator).
+
+        Same pipeline as answer_question — greeting shortcut, retrieval
+        (top-8 + reranker), same system prompt, temperature pinned to 0.1 —
+        but the model is invoked with astream() and each chunk is cleaned
+        through the holdback in _stream_cleaned before it is yielded.
+        Agent mode is not streamed (LangGraph): it runs answer_question
+        once and yields its answer as a single chunk. The caller owns
+        saving the full answer after the stream ends.
+        """
+        agent_config = agent_config or {}
+        temperature = 0.1
+        language = agent_config.get("language") or "en"
+        instructions = agent_config.get("instructions") or ""
+        agent_name = agent_config.get("name") or "AI Assistant"
+        mode = agent_config.get("mode") or "rag"
+
+        # Basic greetings / small talk: instant, stream as a single chunk.
+        basic_reply = basic_conversation_reply(
+            question, agent_name=agent_name,
+            agent_greeting=agent_config.get("greeting") or "",
+            agent_description=agent_config.get("description") or "")
+        if basic_reply is not None:
+            yield basic_reply
+            return
+
+        llm = self._get_llm(provider=agent_config.get("provider"),
+                            model=agent_config.get("model"),
+                            temperature=temperature)
+        if not llm:
+            yield ("The self-hosted Ollama service is not available. "
+                   "Please check that Ollama is running on the server and that the model "
+                   f"'{settings.OLLAMA_MODEL}' is pulled (ollama pull {settings.OLLAMA_MODEL}), "
+                   "then try again.")
+            return
+
+        # Agent mode: run the LangGraph engine once, stream its answer as a
+        # single chunk (the engine itself is not streamed).
+        if mode == "agent" and agent_id:
+            try:
+                from app.services.agent_engine import run_agent_answer
+                result = await run_agent_answer(
+                    llm=llm, question=question, history=history,
+                    agent_config=agent_config, agent_id=agent_id)
+                if result.response:
+                    yield result.response
+                return
+            except Exception as e:
+                logger.warning(f"[RAG] Agent mode fallback to standard RAG for agent={agent_id}: {e}")
+
+        # 1. Vector retrieval: tenant collection only when agent_id is set.
+        # (Same as answer_question: top-8, reranker inside similarity_search.)
+        try:
+            if agent_id:
+                from app.services.tenant_vector_store import tenant_vector_store
+                docs = tenant_vector_store.similarity_search(agent_id, question, k=settings.RETRIEVAL_K)
+            else:
+                docs = vector_store_service.similarity_search(question, k=settings.RETRIEVAL_K)
+        except Exception as e:
+            logger.error(f"[RAG] Knowledge retrieval failed for agent={agent_id}: {e}", exc_info=True)
+            docs = []
+
+        # Verify every returned chunk actually belongs to THIS agent.
+        if docs and agent_id:
+            docs = [
+                d for d in docs
+                if not (d.metadata or {}).get("agent_id")
+                or str((d.metadata or {}).get("agent_id")) == str(agent_id)
+            ]
+
+        context_parts = []
+        if docs:
+            for doc in docs:
+                content = (doc.page_content or "").strip()
+                if content:
+                    context_parts.append(content)
+
+        # 2. Build prompt from the agent's own instructions and language.
+        # (System prompt copied verbatim from answer_question — keep in sync.)
+        lang_note = f"Answer in {language}." if language else ""
+        custom = f"\nAgent instructions: {instructions}" if instructions else ""
+
+        if not context_parts:
+            yield "I do not have that information."
+            return
+
+        context_text = "\n\n".join(context_parts)
+        system_prompt = (
+            f"You are {agent_name}, a professional and helpful assistant.\n"
+            f"{custom}\n"
+            f"{lang_note}\n"
+            "STRICT RULES (MUST FOLLOW):\n"
+            "1. Answer using ONLY the Facts provided below. Do not invent names, dates, numbers, skills or details that are not in the Facts, and do not answer from general knowledge when the Facts do not cover the question.\n"
+            "2. Say 'I do not have that information.' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
+            "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
+            "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
+            "5. Format cleanly with short paragraphs or bullet points.\n"
+            "6. Answer directly and precisely: start with the answer itself. No preamble, no repeating the question, no hedging words ('maybe', 'possibly', 'it seems', 'it appears', 'likely'), and no roundabout explanation. If the answer is short, keep it short — a few words or one sentence when that is all the Facts support.\n"
+            "7. When the answer contains multiple points, put each point on its own line starting with '- '. Never join points with '•' on one line and never write a list as one running sentence."
+        )
+        user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
+
+        messages = [SystemMessage(content=system_prompt)]
+
+        if history:
+            recent_history = history[-6:]
+            for msg in recent_history:
+                if msg.get("role") == "user":
+                    messages.append(HumanMessage(content=msg.get("content", "")))
+                elif msg.get("role") == "assistant":
+                    messages.append(AIMessage(content=msg.get("content", "")))
+
+        messages.append(HumanMessage(content=user_prompt))
+
+        # 3. Stream the model's tokens, cleaned through the holdback.
+        try:
+            async for token in _stream_cleaned(llm, messages):
+                yield token
+        except Exception as e:
+            error_str = str(e)
+            if "429" in error_str or "quota" in error_str.lower():
+                yield "AI provider rate limit/quota reached. Please wait a few seconds and try again."
+            else:
+                yield f"Error generating answer: {error_str}"
+
+# --- Streaming ---------------------------------------------------------
+# The answer cleaner only ever changes the START of an answer (anchored
+# lead-in phrases) and inline "(Source: ...)" tags. Tokens are therefore
+# streamed through a small holdback: while the answer's first word could
+# still grow into a banned lead-in ("Based on...", "According to..."),
+# nothing is emitted, until 60 raw characters have arrived — long enough
+# for any such lead-in (at most ~40 chars, up to 3 chained) to be complete
+# and stripped by the cleaner. After that the start is settled and the
+# cleaned text is emitted as a growing delta. A trailing incomplete
+# "(Source: ..." fragment is also held back until its closing bracket
+# arrives, so the cleaner can remove the whole tag. At the end of the
+# stream the remainder is flushed through the cleaner, with any dangling
+# source fragment stripped. Cost: the first visible token can lag the
+# model by up to ~15 tokens when the answer opens with a hold word;
+# answers opening with any other word stream immediately.
+_STREAM_HOLD_CHARS = 60
+_STREAM_HOLD_WORDS = frozenset({
+    "based", "according", "as", "from", "per", "using", "in",
+    "drawing", "referring", "the", "this",
+})
+_INCOMPLETE_SOURCE_RE = re.compile(r"[\(\[]\s*Source\s*:[^\)\]]*$", re.IGNORECASE)
+
+
+def _chunk_text(chunk) -> str:
+    """Plain text out of one streamed LLM chunk (str or list content)."""
+    content = getattr(chunk, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for p in content:
+            if isinstance(p, dict) and p.get("text"):
+                parts.append(p["text"])
+            elif isinstance(p, str):
+                parts.append(p)
+        return "\n".join(parts)
+    return str(content) if content else ""
+
+
+async def _stream_cleaned(llm, messages):
+    """Yield cleaned answer tokens from llm.astream(messages).
+
+    Same cleaner as the non-streaming path (clean_answer_text), applied
+    through the holdback described above, so a document-mention lead-in
+    never appears at the start of the stream either.
+    """
+    raw = ""
+    emitted = ""
+    released = False
+    async for chunk in llm.astream(messages):
+        raw += _chunk_text(chunk)
+        if not released:
+            stripped = raw.lstrip()
+            first_word = stripped.split(None, 1)[0].lower() if stripped else ""
+            if len(raw) >= _STREAM_HOLD_CHARS or first_word not in _STREAM_HOLD_WORDS:
+                released = True
+            else:
+                continue
+        cleaned = clean_answer_text(raw)
+        safe_end = len(cleaned)
+        m = _INCOMPLETE_SOURCE_RE.search(cleaned)
+        if m:
+            safe_end = m.start()
+        if cleaned.startswith(emitted) and safe_end > len(emitted):
+            yield cleaned[len(emitted):safe_end]
+            emitted = cleaned[:safe_end]
+    # Flush the remainder through the cleaner.
+    cleaned = clean_answer_text(raw)
+    cleaned = _INCOMPLETE_SOURCE_RE.sub("", cleaned)
+    if cleaned.startswith(emitted):
+        tail = cleaned[len(emitted):]
+        if tail:
+            yield tail
+
+
 rag_agent_service = RAGAgentService()
 

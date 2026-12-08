@@ -296,8 +296,11 @@
   });
   showLeadFormIfNeeded();
 
-  function postChat(text, convId, retried, onDone) {
-    fetch(apiUrl + '/api/public/chat', {
+  // Streaming chat: tokens arrive as SSE `data: {"token": "..."}` events
+  // and a final `data: {"done": true, "conversation_id": ...}` event.
+  // onToken fires per token; onDone fires once at the end (or on error).
+  function streamChat(text, convId, retried, onToken, onDone) {
+    fetch(apiUrl + '/api/public/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Agent-Key': agentKey },
       body: JSON.stringify({ message: text, conversation_id: convId || undefined })
@@ -307,16 +310,40 @@
           // Stored conversation is gone server-side: forget it and start fresh.
           conversationId = null;
           storeDel(CONV_KEY);
-          postChat(text, null, true, onDone);
+          streamChat(text, null, true, onToken, onDone);
           return null;
         }
-        return r.json().then(function (data) { return { status: r.status, data: data }; });
-      })
-      .then(function (res) {
-        if (res) onDone(res);
+        if (!r.ok) { onDone({ status: r.status, conversation_id: null }); return null; }
+        if (!r.body) { onDone({ status: 0, conversation_id: null }); return null; }
+        var reader = r.body.getReader();
+        var decoder = new TextDecoder();
+        var buffer = '';
+        var donePayload = null;
+        function pump() {
+          return reader.read().then(function (res) {
+            if (res.done) {
+              onDone({ status: 200, conversation_id: donePayload && donePayload.conversation_id });
+              return;
+            }
+            buffer += decoder.decode(res.value, { stream: true });
+            var idx;
+            while ((idx = buffer.indexOf('\n\n')) !== -1) {
+              var rawEvent = buffer.slice(0, idx);
+              buffer = buffer.slice(idx + 2);
+              var line = rawEvent.split('\n').filter(function (l) { return l.indexOf('data:') === 0; })[0];
+              if (!line) continue;
+              var data;
+              try { data = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+              if (data.done) donePayload = data;
+              else if (typeof data.token === 'string') onToken(data.token);
+            }
+            return pump();
+          });
+        }
+        return pump();
       })
       .catch(function () {
-        onDone({ status: 0, data: null });
+        onDone({ status: 0, conversation_id: null });
       });
   }
 
@@ -346,15 +373,38 @@
     messages.push({ role: 'user', content: text });
     render();
     showTyping();
-    postChat(text, conversationId, false, function (res) {
+    var gotToken = false;
+    var streamMsg = null;
+    var streamEl = null;
+    streamChat(text, conversationId, false, function (token) {
+      if (!gotToken) {
+        // First token: typing indicator goes away, the growing answer
+        // takes its place.
+        gotToken = true;
+        hideTyping();
+        streamMsg = { role: 'assistant', content: token };
+        messages.push(streamMsg);
+        render();
+        streamEl = body.lastChild;
+        return;
+      }
+      // Append live: update the message and its DOM node directly, so
+      // the fade-in animation is not replayed on every token. The
+      // streamMsg identity check keeps a newer send from stealing tokens.
+      if (messages[messages.length - 1] === streamMsg) {
+        streamMsg.content += token;
+        if (streamEl && streamEl.parentNode) {
+          streamEl.textContent += token;
+          body.scrollTop = body.scrollHeight;
+        }
+      }
+    }, function (res) {
       hideTyping();
-      if (res.status === 200 && res.data && res.data.conversation_id) {
-        conversationId = res.data.conversation_id;
+      if (res.status === 200 && res.conversation_id) {
+        conversationId = res.conversation_id;
         storeSet(CONV_KEY, conversationId);
       }
-      if (res.data) {
-        messages.push({ role: 'assistant', content: res.data.response || res.data.answer || 'Sorry, I could not answer that.' });
-      } else {
+      if (!gotToken) {
         messages.push({ role: 'assistant', content: 'Sorry, the agent is unavailable right now. Please try again later.' });
       }
       render();

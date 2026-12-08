@@ -103,6 +103,51 @@ export const apiService = {
 
   // Agent chat and conversations (agent-scoped)
   chatWithAgent: async (ws, agentId, payload) => (await apiClient.post(`/api/workspaces/${ws}/agents/${agentId}/chat`, payload)).data,
+  // Streaming chat: tokens arrive as SSE `data: {"token": "..."}` events,
+  // ending with `data: {"done": true, ...}`. onToken fires per token; the
+  // done payload is returned. fetch is used (not axios) so the
+  // ReadableStream can be read as tokens arrive. The non-streaming
+  // chatWithAgent above is kept intact for API users.
+  streamChatWithAgent: async (ws, agentId, payload, onToken) => {
+    const res = await fetch(`${API_BASE_URL}/api/workspaces/${ws}/agents/${agentId}/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let detail = '';
+      try { detail = JSON.parse(text).detail || ''; } catch { /* not JSON */ }
+      const err = new Error(detail || text || `Stream failed (${res.status})`);
+      err.response = { status: res.status, data: { detail: err.message } };
+      throw err;
+    }
+    if (!res.body) throw new Error('Streaming is not supported by this browser.');
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let donePayload = null;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf('\n\n')) !== -1) {
+        const rawEvent = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        const line = rawEvent.split('\n').find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        let data;
+        try { data = JSON.parse(line.slice(5).trim()); } catch { continue; }
+        if (data.done) donePayload = data;
+        else if (typeof data.token === 'string') onToken(data.token);
+      }
+    }
+    return donePayload || {};
+  },
   getConversations: async (ws, agentId) => normalizeList((await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/conversations`)).data, ['conversations']),
   getConversation: async (ws, agentId, id) => (await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/conversations/${id}`)).data,
   deleteConversation: async (ws, agentId, id) => (await apiClient.delete(`/api/workspaces/${ws}/agents/${agentId}/conversations/${id}`)).data,

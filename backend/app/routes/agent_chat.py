@@ -3,12 +3,15 @@
 Both use the same RAG pipeline with the agent's own instructions,
 language, provider and model, searching only that agent's collection.
 """
+import asyncio
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.db import Agent, ApiKey, Conversation, Message, Subscription, UsageEvent, ensure_free_subscription, get_db
@@ -16,6 +19,8 @@ from app.deps import get_current_user, get_workspace_or_404
 from app.models.schemas import ConversationListOut, ConversationOut, DocumentSource, MessageOut, PublicChatRequest, SuggestedQuestionsOut, TenantChatRequest, TenantChatResponse, WidgetConfigOut
 from app.services.rag_agent import rag_agent_service
 from app.services.suggested_questions import get_suggested_questions
+
+logger = logging.getLogger(__name__)
 
 tenant_router = APIRouter(prefix="/api/workspaces", tags=["tenant-chat"])
 public_router = APIRouter(prefix="/api/public", tags=["public-chat"])
@@ -97,6 +102,87 @@ async def tenant_chat(workspace_id: str, agent_id: str, payload: TenantChatReque
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
     sub = ensure_free_subscription(db, ws.id)
     return await _run_chat(db, agent, ws.id, sub, payload.message, payload.conversation_id, payload.channel or "playground")
+
+
+async def _stream_chat_response(db: Session, agent: Agent, workspace_id: str, sub: Subscription,
+                                message: str, conversation_id, channel: str) -> StreamingResponse:
+    """SSE stream for one chat turn. Same turn as _run_chat, but tokens
+    arrive as `data: {"token": "..."}` events and a final done event
+    carries the saved ids. The full assistant answer is saved to the
+    database AFTER the stream ends, exactly like the non-streaming path.
+    A client disconnect stops the stream without crashing; whatever
+    arrived is still saved."""
+    if not message or not message.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
+    _require_active(agent)
+    _check_message_limit(sub)
+    conversation = None
+    if conversation_id:
+        conversation = db.query(Conversation).filter(
+            Conversation.id == conversation_id, Conversation.agent_id == agent.id).first()
+        if not conversation:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
+    if conversation is None:
+        conversation = Conversation(agent_id=agent.id, workspace_id=workspace_id,
+                                    title=message.strip()[:60], channel=channel)
+        db.add(conversation)
+        db.commit()
+        db.refresh(conversation)
+
+    db.add(Message(conversation_id=conversation.id, role="user", content=message.strip()))
+    db.commit()
+
+    history_rows = db.query(Message).filter(Message.conversation_id == conversation.id).order_by(Message.created_at.asc()).all()
+    # history_rows already includes the new user message as last; pass earlier turns only.
+    history = [{"role": m.role, "content": m.content} for m in history_rows[:-1]][-6:]
+
+    async def event_gen():
+        full_text = ""
+        assistant_id = None
+        try:
+            async for token in rag_agent_service.stream_answer(
+                    question=message.strip(), history=history,
+                    agent_config=_agent_config(agent), agent_id=agent.id):
+                full_text += token
+                yield f"data: {json.dumps({'token': token})}\n\n"
+        except asyncio.CancelledError:
+            # Client closed the stream: save what arrived, then stop.
+            logger.info(f"[chat-stream] client disconnected, agent={agent.id}")
+            raise
+        except Exception as e:
+            logger.error(f"[chat-stream] error agent={agent.id}: {e}", exc_info=True)
+            if not full_text.strip():
+                full_text = "Something went wrong. Please try again."
+                yield f"data: {json.dumps({'token': full_text})}\n\n"
+        finally:
+            if full_text.strip():
+                assistant = Message(conversation_id=conversation.id, role="assistant",
+                                    content=full_text, sources="[]")
+                db.add(assistant)
+                db.commit()
+                db.refresh(assistant)
+                assistant_id = assistant.id
+        _record_usage(db, workspace_id, agent.id, sub)
+        yield f"data: {json.dumps({'done': True, 'conversation_id': conversation.id, 'message_id': assistant_id})}\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive",
+                 "X-Accel-Buffering": "no"})
+
+
+@tenant_router.post("/{workspace_id}/agents/{agent_id}/chat/stream")
+async def tenant_chat_stream(workspace_id: str, agent_id: str, payload: TenantChatRequest,
+                             user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """SSE stream of the chat answer. Same turn as /chat, but tokens
+    arrive as data: {"token": ...} events and a final done event."""
+    ws = get_workspace_or_404(workspace_id, user, db)
+    agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == ws.id).first()
+    if not agent:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    sub = ensure_free_subscription(db, ws.id)
+    return await _stream_chat_response(db, agent, ws.id, sub, payload.message, payload.conversation_id, payload.channel or "playground")
 
 
 def _get_agent_in_workspace(db: Session, ws, agent_id: str) -> Agent:
@@ -266,3 +352,25 @@ async def public_chat(payload: PublicChatRequest, request: Request, db: Session 
     sub = ensure_free_subscription(db, agent.workspace_id)
     return await _run_chat(db, agent, agent.workspace_id, sub, payload.message,
                            payload.conversation_id, payload.channel or "widget")
+
+
+@public_router.post("/chat/stream")
+async def public_chat_stream(payload: PublicChatRequest, request: Request, db: Session = Depends(get_db)):
+    """SSE stream of the public widget chat. Same API-key auth as /chat."""
+    api_key = _api_key_or_401(db, request)
+    if payload.agent_id:
+        # Caller named a chatbot explicitly: it must be the one this key
+        # belongs to.
+        agent = db.query(Agent).filter(Agent.id == payload.agent_id).first()
+        if not agent or agent.id != api_key.agent_id:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key does not match this agent.")
+    else:
+        # No agent_id: the key itself identifies the chatbot.
+        agent = db.query(Agent).filter(Agent.id == api_key.agent_id).first()
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key.")
+    api_key.last_used_at = datetime.now(timezone.utc)
+    db.commit()
+    sub = ensure_free_subscription(db, agent.workspace_id)
+    return await _stream_chat_response(db, agent, agent.workspace_id, sub, payload.message,
+                                       payload.conversation_id, payload.channel or "widget")
