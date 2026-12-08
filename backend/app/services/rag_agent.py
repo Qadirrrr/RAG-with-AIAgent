@@ -153,6 +153,95 @@ def clean_answer_text(text: str) -> str:
 clean_meta_prefix = clean_answer_text
 
 
+# ---------------------------------------------------------------------------
+# Basic conversation (greetings / small talk)
+#
+# A greeting has no relevant document chunks, so without this the strict
+# RAG path answers "I do not have that information." even to "hello".
+# Matching is exact/near-exact on the WHOLE short message only: the
+# message is lowercased and stripped of punctuation, spaces and
+# apostrophes, then compared against a small fixed set. A longer message
+# that merely contains "hello" does not match and still goes through
+# RAG. Nothing here mentions documents, and no document question is
+# ever answered here. Note "what is my name" (about the USER) is
+# deliberately NOT in these sets: it must go through RAG/documents.
+# ---------------------------------------------------------------------------
+
+_GREETINGS = {
+    "hi", "hello", "hey", "heythere", "hithere", "hellothere",
+    "salaam", "salam", "salamalaikum", "assalamoalaikum", "aoa",
+    "goodmorning", "goodafternoon", "goodevening",
+}
+_HOW_ARE_YOU = {
+    "howareyou", "howareyoutoday", "howareyoudoing", "howareyoudoingtoday",
+}
+_WHO_ARE_YOU = {
+    "whoareyou", "whatisyourname", "whatsyourname",
+}
+_WHAT_CAN_YOU_DO = {
+    "whatcanyoudo", "whatcanyouhelpwith", "whatcanyouhelpme",
+    "howcanyouhelpme", "howcanyouhelp",
+}
+_THANKS = {
+    "thankyou", "thanks", "thanksalot", "thankyousomuch",
+    "thankyouverymuch", "shukriya",
+}
+_FAREWELL = {
+    "bye", "goodbye", "allahhafiz", "khudahafiz",
+}
+
+
+def _normalize_basic_message(text: str) -> str:
+    """Canonical form of a message for basic-conversation matching."""
+    text = (text or "").strip().lower()
+    return re.sub(r"[^a-z0-9]+", "", text)
+
+
+def _short_description(desc: str) -> str:
+    """First sentence of the agent description, when short enough to quote."""
+    desc = (desc or "").strip()
+    if not desc:
+        return ""
+    first = desc.split(". ")[0].strip()
+    if first and not first.endswith("."):
+        first += "."
+    return first if first and len(first) <= 200 else ""
+
+
+def basic_conversation_reply(message: str, agent_name: str = "",
+                             agent_greeting: str = "",
+                             agent_description: str = "") -> Optional[str]:
+    """Short direct reply for a basic greeting / small-talk message.
+
+    Returns the reply string, or None when the message is not a basic
+    conversation message (the caller then runs the normal RAG path).
+    """
+    key = _normalize_basic_message(message)
+    if not key:
+        return None
+    name = (agent_name or "").strip() or "AI Assistant"
+    if key in _GREETINGS:
+        greeting = (agent_greeting or "").strip()
+        return greeting if greeting else "Hello! How can I help you today?"
+    if key in _HOW_ARE_YOU:
+        return "I'm doing well, thank you! How can I help you today?"
+    if key in _WHO_ARE_YOU:
+        desc = _short_description(agent_description)
+        if desc:
+            return f"I am {name}. {desc}"
+        return f"I am {name}, an AI assistant. How can I help you today?"
+    if key in _WHAT_CAN_YOU_DO:
+        desc = _short_description(agent_description)
+        if desc:
+            return desc
+        return "I can answer questions and help with information. What would you like to know?"
+    if key in _THANKS:
+        return "You're welcome! Is there anything else I can help with?"
+    if key in _FAREWELL:
+        return "Goodbye! Have a great day!"
+    return None
+
+
 class RAGAgentService:
     def __init__(self):
         pass
@@ -201,6 +290,15 @@ class RAGAgentService:
 
         show_citations = bool(agent_config.get("show_citations"))
         mode = agent_config.get("mode") or "rag"
+
+        # Basic greetings / small talk: answer directly, before retrieval
+        # or the LLM, so "hello" never hits the RAG refusal branch.
+        basic_reply = basic_conversation_reply(
+            question, agent_name=agent_name,
+            agent_greeting=agent_config.get("greeting") or "",
+            agent_description=agent_config.get("description") or "")
+        if basic_reply is not None:
+            return ChatResponse(response=basic_reply, sources=[], agent_steps=[])
 
         llm = self._get_llm(provider=provider, model=model, temperature=temperature)
         if not llm:
