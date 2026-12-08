@@ -227,7 +227,8 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
     # Answer language mirrors the user's message (Roman Urdu in ->
     # Roman Urdu out); the stored agent Language field is ignored
     # for answers on purpose (owner's order, 2026-12-08).
-    from app.services.rag_agent import (ROMAN_URDU_DRAFT_NOTE,
+    from app.services.rag_agent import (COMPLETE_SENTENCES_RULE,
+                                       ROMAN_URDU_DRAFT_NOTE,
                                        detect_user_language,
                                        language_note_for, refusal_for)
     language = detect_user_language(question)
@@ -295,7 +296,8 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         "6. Format cleanly with short paragraphs or bullet points. Keep the answer as short as the question allows: a simple 'what is X' question gets a short 2-4 line definition. Answer ONLY what was asked; do NOT volunteer extra facts (repository names, server IPs, the full tech stack, related features) unless the question asks for them — completeness means covering what was asked fully, not listing everything in the Facts. A question that asks for a list or commands still gets the full list.\n"
         "7. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.\n"
         "8. When the answer includes a URL or link, write it as a markdown link [text](url) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
-        "9. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing."
+        "9. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing.\n"
+        f"{COMPLETE_SENTENCES_RULE}"
     )
 
     if language == "ur":

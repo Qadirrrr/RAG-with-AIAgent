@@ -257,15 +257,30 @@ def refusal_for(language: str) -> str:
 DEFAULT_MAX_TOKENS = 512
 ROMAN_URDU_MAX_TOKENS = 400
 
+# Shared by every answer prompt (RAG, streaming, agent mode). The
+# brevity/minimal-draft pressure must never turn an answer into a
+# copied document fragment (e.g. a CV header line) instead of prose.
+COMPLETE_SENTENCES_RULE = (
+    "COMPLETE SENTENCES (MUST FOLLOW): Always answer in complete, "
+    "proper sentences in your own words. NEVER copy raw lines or "
+    "fragments from the Facts verbatim — no headers, no contact "
+    "lines, no '|' separated text, no symbol dumps. If the Facts "
+    "contain a header or fragment, turn it into a proper sentence. "
+    "Short means short COMPLETE sentences, never fragments."
+)
+
 # Appended to the pass-1 system prompt for Roman Urdu questions only:
 # a minimal English draft is faster to generate AND faster to
 # translate, so pass 1 must not pad the answer.
 ROMAN_URDU_DRAFT_NOTE = (
     " SPEED: This English draft will be translated into Roman Urdu "
     "next, so keep it MINIMAL: for a simple question, 2-4 short "
-    "sentences at most and only what was asked; for a list or "
-    "commands question, keep every item but one short line per item. "
-    "No extra facts, no repetition, no closing summary."
+    "COMPLETE sentences at most and only what was asked; for a list "
+    "or commands question, keep every item but one short line per "
+    "item. Minimal means few short complete sentences, still proper "
+    "sentences in your own words — never fragments, headers, contact "
+    "lines, or copied raw lines from the Facts. No extra facts, no "
+    "repetition, no closing summary."
 )
 
 ROMAN_URDU_TRANSLATION_SYSTEM_PROMPT = (
@@ -289,6 +304,12 @@ ROMAN_URDU_TRANSLATION_SYSTEM_PROMPT = (
     "structure including its numbering.\n"
     "5. Output ONLY the Roman Urdu translation. No preamble, no "
     "explanation, no English sentences.\n"
+    "6. COMPLETE SENTENCES: The output must be complete, proper "
+    "Roman Urdu sentences in your own words. If the draft contains "
+    "a fragment, header, contact line, '|' separated text, or symbol "
+    "dump, do NOT pass it through unchanged — render it as a proper "
+    "complete Roman Urdu sentence. Short means short COMPLETE "
+    "sentences, never fragments.\n"
     "Example: English: 'Ghulam Qadir developed Vision X using Python "
     "and YOLOv8. He has experience in AI application development.' "
     "Roman Urdu: 'Ghulam Qadir ne Python aur YOLOv8 istemal karke "
@@ -621,7 +642,8 @@ class RAGAgentService:
             "7. When the answer contains multiple points, put each point on its own line. For steps, number them (1. 2. 3.); for other points, start each line with '- '. Never join points with '•' on one line and never write a list as one running sentence.\n"
             "8. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.\n"
             "9. When the answer includes a URL or link, write it as a markdown link [text](url) (for example [PushMsgs dashboard](https://pushmsgs.duckdns.org)) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
-            "10. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing."
+            "10. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing.\n"
+            f"{COMPLETE_SENTENCES_RULE}"
         )
         if language == "ur":
             system_prompt += ROMAN_URDU_DRAFT_NOTE
@@ -807,7 +829,8 @@ class RAGAgentService:
             "7. When the answer contains multiple points, put each point on its own line. For steps, number them (1. 2. 3.); for other points, start each line with '- '. Never join points with '•' on one line and never write a list as one running sentence.\n"
             "8. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.\n"
             "9. When the answer includes a URL or link, write it as a markdown link [text](url) (for example [PushMsgs dashboard](https://pushmsgs.duckdns.org)) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
-            "10. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing."
+            "10. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing.\n"
+            f"{COMPLETE_SENTENCES_RULE}"
         )
         if language == "ur":
             system_prompt += ROMAN_URDU_DRAFT_NOTE
