@@ -227,7 +227,9 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
     # Answer language mirrors the user's message (Roman Urdu in ->
     # Roman Urdu out); the stored agent Language field is ignored
     # for answers on purpose (owner's order, 2026-12-08).
-    from app.services.rag_agent import detect_user_language, language_note_for, refusal_for
+    from app.services.rag_agent import (ROMAN_URDU_DRAFT_NOTE,
+                                       detect_user_language,
+                                       language_note_for, refusal_for)
     language = detect_user_language(question)
     instructions = agent_config.get("instructions") or ""
     max_steps = max(1, int(getattr(settings, "AGENT_MAX_STEPS", 5) or 5))
@@ -295,6 +297,9 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         "8. When the answer includes a URL or link, write it as a markdown link [text](url) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
         "9. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing."
     )
+
+    if language == "ur":
+        system_prompt += ROMAN_URDU_DRAFT_NOTE
 
     graph = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
 

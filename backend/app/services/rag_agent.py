@@ -248,6 +248,26 @@ def refusal_for(language: str) -> str:
 # costs two model calls, so it takes roughly twice as long.
 # ---------------------------------------------------------------------------
 
+# Speed caps (2026-12-08): Roman Urdu answers cost two model calls on
+# an 8GB CPU-only server, so both passes get a hard output cap. 400
+# tokens is far above a short 2-4 line answer (~80 tokens) and still
+# allows a full commands list (~10-15 items with descriptions, plus
+# translation headroom), while stopping runaway generation. English
+# answers keep the previous 512 cap, unchanged.
+DEFAULT_MAX_TOKENS = 512
+ROMAN_URDU_MAX_TOKENS = 400
+
+# Appended to the pass-1 system prompt for Roman Urdu questions only:
+# a minimal English draft is faster to generate AND faster to
+# translate, so pass 1 must not pad the answer.
+ROMAN_URDU_DRAFT_NOTE = (
+    " SPEED: This English draft will be translated into Roman Urdu "
+    "next, so keep it MINIMAL: for a simple question, 2-4 short "
+    "sentences at most and only what was asked; for a list or "
+    "commands question, keep every item but one short line per item. "
+    "No extra facts, no repetition, no closing summary."
+)
+
 ROMAN_URDU_TRANSLATION_SYSTEM_PROMPT = (
     "You are a professional English-to-Roman-Urdu translator. "
     "Translate the given English answer into professional Roman Urdu "
@@ -424,7 +444,8 @@ class RAGAgentService:
         pass
 
     def _get_llm(self, provider: Optional[str] = None, model: Optional[str] = None,
-                 temperature: float = 0.1) -> Optional[Any]:
+                 temperature: float = 0.1,
+                 num_predict: int = DEFAULT_MAX_TOKENS) -> Optional[Any]:
         """Build the LLM client for the self-hosted Ollama server.
 
         Ollama is the only provider and needs no API key. The provider
@@ -437,9 +458,12 @@ class RAGAgentService:
                 model=chosen_model,
                 temperature=temperature,
                 base_url=settings.OLLAMA_BASE_URL.rstrip("/"),
+                # keep_alive: the model stays loaded for 30 minutes, so
+                # pass 2 of a Roman Urdu answer (and the next question)
+                # never pays a model-reload cost.
                 keep_alive="30m",
                 num_ctx=4096,
-                num_predict=512,
+                num_predict=num_predict,
             )
         except Exception as e:
             logger.error(f"Failed to initialize ChatOllama: {e}")
@@ -484,7 +508,10 @@ class RAGAgentService:
         if basic_reply is not None:
             return ChatResponse(response=basic_reply, sources=[], agent_steps=[])
 
-        llm = self._get_llm(provider=provider, model=model, temperature=temperature)
+        llm = self._get_llm(
+            provider=provider, model=model, temperature=temperature,
+            num_predict=(ROMAN_URDU_MAX_TOKENS if language == "ur"
+                         else DEFAULT_MAX_TOKENS))
         if not llm:
             msg = ("The self-hosted Ollama service is not available. "
                    "Please check that Ollama is running on the server and that the model "
@@ -596,6 +623,8 @@ class RAGAgentService:
             "9. When the answer includes a URL or link, write it as a markdown link [text](url) (for example [PushMsgs dashboard](https://pushmsgs.duckdns.org)) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
             "10. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing."
         )
+        if language == "ur":
+            system_prompt += ROMAN_URDU_DRAFT_NOTE
         user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
 
         messages = [SystemMessage(content=system_prompt)]
@@ -698,7 +727,10 @@ class RAGAgentService:
 
         llm = self._get_llm(provider=agent_config.get("provider"),
                             model=agent_config.get("model"),
-                            temperature=temperature)
+                            temperature=temperature,
+                            num_predict=(ROMAN_URDU_MAX_TOKENS
+                                         if language == "ur"
+                                         else DEFAULT_MAX_TOKENS))
         if not llm:
             yield ("The self-hosted Ollama service is not available. "
                    "Please check that Ollama is running on the server and that the model "
@@ -777,6 +809,8 @@ class RAGAgentService:
             "9. When the answer includes a URL or link, write it as a markdown link [text](url) (for example [PushMsgs dashboard](https://pushmsgs.duckdns.org)) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.\n"
             "10. Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step — no long explanations inside a step. Keep the whole answer easy to read at a glance. In Roman Urdu, use simple, natural Roman Urdu with correct, natural word order — no garbled or awkward phrasing."
         )
+        if language == "ur":
+            system_prompt += ROMAN_URDU_DRAFT_NOTE
         user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
 
         messages = [SystemMessage(content=system_prompt)]
