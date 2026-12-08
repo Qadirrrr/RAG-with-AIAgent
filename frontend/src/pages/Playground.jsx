@@ -238,16 +238,6 @@ export default function Playground({ onPlaygroundHeader }) {
   return (
     <div className="flex flex-col gap-4 h-full">
 
-      {/* ── Actions row: the chatbot name + Knowledge live in the top bar ── */}
-      <div className="flex justify-end">
-        <button
-          onClick={startNew}
-          className="inline-flex items-center gap-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold px-3.5 py-2 rounded-xl text-sm transition-colors"
-        >
-          <Plus className="w-4 h-4" /> New conversation
-        </button>
-      </div>
-
       <ErrorBox message={error} onRetry={load} />
 
       <div className="grid gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] items-start">
