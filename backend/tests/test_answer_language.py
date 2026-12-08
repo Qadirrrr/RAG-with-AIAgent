@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.services.language import (  # noqa: E402
+    ANSWER_STYLE_RULE,
     ENGLISH_REFUSAL,
     ROMAN_URDU_REFUSAL,
     basic_conversation_reply,
@@ -91,6 +92,12 @@ def test_basic_replies_mirror_question_language():
 def test_refusals_and_fallbacks_mirror_language():
     assert refusal_for_language("en") == ENGLISH_REFUSAL
     assert refusal_for_language("ur") == ROMAN_URDU_REFUSAL
+    assert ENGLISH_REFUSAL.count(".") == 1
+    assert ROMAN_URDU_REFUSAL.count(".") == 1
+    for message in ("hello", "salaam", "shukriya", "Allah Hafiz"):
+        reply = basic_conversation_reply(message)
+        assert reply is not None
+        assert reply.count(".") + reply.count("!") <= 2
     assert "dastiyab nahi" in fallback_message(
         "ur", "unavailable", model="qwen2.5:14b")
     assert "not available" in fallback_message(
@@ -106,6 +113,7 @@ def test_prompts_require_grounded_complete_sentences():
             user_language="en",
         )
         assert "whole final answer in English only" in english_prompt
+        assert "same format as the question" in english_prompt
         assert ENGLISH_REFUSAL in english_prompt
 
         roman_prompt = build_answer_system_prompt(
@@ -115,10 +123,20 @@ def test_prompts_require_grounded_complete_sentences():
             user_language="ur",
         )
         assert "First compose the complete grounded answer in English only" in roman_prompt
+        assert "shortest complete form and the same format" in roman_prompt
         assert "will be translated into Roman Urdu" in roman_prompt
         assert ENGLISH_REFUSAL in roman_prompt
 
         for prompt in (english_prompt, roman_prompt):
+            assert ANSWER_STYLE_RULE in prompt
+            assert "Start with the direct answer" in prompt
+            assert "shortest complete answer" in prompt
+            assert "1 to 3 short sentences" in prompt
+            assert "No preamble, no repeating the question" in prompt
+            assert "no background, no extra facts" in prompt
+            assert "no roundabout explanation" in prompt
+            assert "only when the user asks for them" in prompt
+            assert "Stop as soon as the question is answered" in prompt
             assert "complete, proper sentences" in prompt
             assert "NEVER copy raw lines or fragments" in prompt
             assert "NEVER mention documents" in prompt
@@ -133,7 +151,9 @@ def test_translation_prompt_preserves_facts_and_format():
         "2. Open [PushMsgs](https://pushmsgs.duckdns.org)."
     )
     assert "Preserve every fact" in system_prompt
-    assert "same order" in system_prompt
+    assert "same order, brevity, sentence count, and format" in system_prompt
+    assert "do not expand the answer" in system_prompt
+    assert "Do not add an introduction or closing line" in system_prompt
     assert "numbered steps" in system_prompt
     assert "backticked commands" in system_prompt
     assert "markdown links [text](url)" in system_prompt

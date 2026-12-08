@@ -64,16 +64,33 @@ def fallback_message(language: str, kind: str, model: str = "",
 
 ENGLISH_ANSWER_NOTE = (
     "The question is in English. Write the whole final answer in "
-    "English only, even if the conversation history or agent "
-    "instructions use another language."
+    "English only, in the same format as the question, even if the "
+    "conversation history or agent instructions use another language "
+    "or a longer style."
 )
 
 ROMAN_URDU_DRAFT_NOTE = (
     "The question is in Roman Urdu, Urdu script, or a mix of Roman "
     "Urdu and English. First compose the complete grounded answer in "
-    "English only, in short complete proper sentences. This English "
-    "text is only a draft and will be translated into Roman Urdu "
-    "afterwards, so do not write Roman Urdu or Urdu script in the draft."
+    "English only, in the shortest complete form and the same format "
+    "as the question. This English text is only a draft and will be "
+    "translated into Roman Urdu afterwards, so do not write Roman "
+    "Urdu or Urdu script in the draft."
+)
+
+ANSWER_STYLE_RULE = (
+    "ANSWER STYLE (MUST FOLLOW): Start with the direct answer. Use "
+    "the shortest complete answer that fully answers only what was "
+    "asked; a simple question normally needs 1 to 3 short sentences. "
+    "No preamble, no repeating the question, no background, no extra "
+    "facts, no hedging, and no roundabout explanation. Do not add "
+    "related details that were not asked for. Use a list, steps, or "
+    "commands only when the user asks for them or the requested "
+    "answer genuinely needs them; then keep each item to one short "
+    "line, with no introduction or closing line unless it is needed "
+    "to answer. Stop as soon as the question is answered. This "
+    "style rule overrides any longer style in the conversation "
+    "history or agent instructions."
 )
 
 ROMAN_URDU_TRANSLATION_PROMPT = (
@@ -83,11 +100,13 @@ ROMAN_URDU_TRANSLATION_PROMPT = (
     "translation, with no explanation, preamble, or extra text.\n"
     "STRICT RULES (MUST FOLLOW):\n"
     "1. Preserve every fact, name, date, number, and detail exactly. "
-    "Do not add, remove, or change any fact, and keep the same order "
-    "and approximate length.\n"
-    "2. Preserve the list structure exactly: keep numbered steps "
-    "numbered in the same order, keep '- ' bullet points, and keep "
-    "line breaks where they separate points.\n"
+    "Do not add, remove, or change any fact. Keep the same order, "
+    "brevity, sentence count, and format; do not expand the answer "
+    "with background, extra facts, or explanation.\n"
+    "2. Preserve the paragraph and list structure exactly: keep "
+    "numbered steps numbered in the same order, keep '- ' bullet "
+    "points, keep each item short, and keep line breaks where they "
+    "separate points. Do not add an introduction or closing line.\n"
     "3. Keep technical and product names exactly as written. Preserve "
     "backticked commands, code, file paths, and technical identifiers "
     "exactly inside backticks. Preserve markdown links [text](url) "
@@ -259,8 +278,8 @@ def build_answer_system_prompt(agent_name: str, instructions: str = "",
     rules = grounding_rules + [
         "Include exact names, dates, numbers, skills, and details directly as stated in the Facts.",
         "Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.",
-        "Answer directly and precisely: start with the answer itself. No preamble, no repeating the question, no hedging words ('maybe', 'possibly', 'it seems', 'it appears', 'likely'), and no roundabout explanation. Keep the answer as short as the question allows: a simple 'what is X' question gets a short 2-4 line definition. Answer ONLY what was asked; do NOT volunteer extra facts (repository names, server IPs, the full tech stack, related features) unless the question asks for them. A question that asks for a list or commands still gets the full list.",
-        "When the answer contains multiple points, put each point on its own line. For steps, number them (1. 2. 3.); for other points, start each line with '- '. Never join points with '•' on one line and never write a list as one running sentence.",
+        ANSWER_STYLE_RULE,
+        "When a list or steps are needed under the answer style rule, put each point on its own line. For steps, number them (1. 2. 3.); for other points, start each line with '- '. Never join points with '•' on one line and never write a list as one running sentence.",
         "When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.",
         "When the answer includes a URL or link, write it as a markdown link [text](url) (for example [PushMsgs dashboard](https://pushmsgs.duckdns.org)) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.",
         "Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step. Keep the whole answer easy to read at a glance.",

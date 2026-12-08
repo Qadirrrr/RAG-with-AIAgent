@@ -122,7 +122,10 @@ sys.modules["langgraph.prebuilt"] = prebuilt_stub
 
 from app.services import rag_agent  # noqa: E402
 from app.services.agent_engine import run_agent_answer  # noqa: E402
-from app.services.language import ROMAN_URDU_REFUSAL  # noqa: E402
+from app.services.language import (  # noqa: E402
+    ANSWER_STYLE_RULE,
+    ROMAN_URDU_REFUSAL,
+)
 from app.services.rag_service import RAGService  # noqa: E402
 
 
@@ -150,6 +153,17 @@ def _service_with_fake_llm(fake):
     return service
 
 
+def _assert_answer_style(prompt):
+    assert ANSWER_STYLE_RULE in prompt
+    assert "1 to 3 short sentences" in prompt
+    assert "no roundabout explanation" in prompt
+
+
+def _assert_translation_brevity(prompt):
+    assert "same order, brevity, sentence count, and format" in prompt
+    assert "do not expand the answer" in prompt
+
+
 def _set_tenant_docs():
     tenant_store.docs = [FakeDoc(
         "PushMsgs is a web push notification service.",
@@ -173,6 +187,8 @@ def test_roman_urdu_normal_chat_drafts_then_translates():
     assert [call[0] for call in fake.calls] == ["ainvoke", "ainvoke"]
     assert "First compose the complete grounded answer in English only" in (
         fake.calls[0][1][0].content)
+    _assert_answer_style(fake.calls[0][1][0].content)
+    _assert_translation_brevity(fake.calls[1][1][0].content)
     assert "PushMsgs is a web push notification service." in (
         fake.calls[1][1][1].content)
 
@@ -188,6 +204,7 @@ def test_english_normal_chat_is_one_pass():
     ))
     assert result.response == "PushMsgs is a web push notification service."
     assert [call[0] for call in fake.calls] == ["ainvoke"]
+    _assert_answer_style(fake.calls[0][1][0].content)
 
 
 def test_roman_urdu_streaming_streams_translation_after_draft():
@@ -208,8 +225,10 @@ def test_roman_urdu_streaming_streams_translation_after_draft():
     assert "".join(asyncio.run(collect())) == (
         "PushMsgs aik web push notification service hai.")
     assert [call[0] for call in fake.calls] == ["ainvoke", "astream"]
+    _assert_answer_style(fake.calls[0][1][0].content)
     assert "professional English to Roman Urdu translator" in (
         fake.calls[1][1][0].content)
+    _assert_translation_brevity(fake.calls[1][1][0].content)
 
 
 def test_english_streaming_is_direct():
@@ -230,6 +249,7 @@ def test_english_streaming_is_direct():
     assert "".join(asyncio.run(collect())) == (
         "PushMsgs is a web push notification service.")
     assert [call[0] for call in fake.calls] == ["astream"]
+    _assert_answer_style(fake.calls[0][1][0].content)
 
 
 def test_roman_urdu_refusal_when_no_facts():
@@ -265,7 +285,9 @@ def test_agent_mode_roman_urdu_final_answer():
     assert result.response == "PushMsgs aik web push notification service hai."
     assert "First compose the complete grounded answer in English only" in (
         FakeGraph.prompt)
+    _assert_answer_style(FakeGraph.prompt)
     assert [call[0] for call in fake.calls] == ["ainvoke"]
+    _assert_translation_brevity(fake.calls[0][1][0].content)
 
 
 def test_legacy_rag_roman_urdu_and_greeting():
@@ -282,6 +304,8 @@ def test_legacy_rag_roman_urdu_and_greeting():
         "Mujha btao PushMsgs kiya hai?")) == (
             "PushMsgs aik web push notification service hai.")
     assert [call[0] for call in fake.calls] == ["ainvoke", "ainvoke"]
+    _assert_answer_style(fake.calls[0][1][0].content)
+    _assert_translation_brevity(fake.calls[1][1][0].content)
 
 
 def test_qwen_14b_allowlist_and_fallback():
