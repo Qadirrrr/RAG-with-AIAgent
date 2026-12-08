@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Bot, User, Copy, Check, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { Bot, User, Copy, Check } from 'lucide-react';
 
 // Normalize model output so list-like text renders as a real list:
 // "- item" / "* item" lines are already real markdown bullets, "• item"
@@ -48,7 +48,7 @@ const markdownComponents = {
   hr: () => <hr className="border-slate-200 my-3" />,
 };
 
-export default function ChatMessage({ message, onRate }) {
+export default function ChatMessage({ message }) {
   const isUser = message.role === 'user';
   const [copied, setCopied] = useState(false);
 
@@ -92,29 +92,9 @@ export default function ChatMessage({ message, onRate }) {
               </div>
             )}
 
-            {/* Action Bar: rating thumbs + copy, assistant messages only */}
+            {/* Action Bar: copy, assistant messages only */}
             {!isUser && (
               <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-end gap-1 text-xs text-slate-400">
-                {message.id && onRate && (
-                  <>
-                    <button
-                      onClick={() => onRate(message.rating === 'up' ? null : 'up')}
-                      className={`p-1 rounded hover:bg-slate-50 transition-colors ${message.rating === 'up' ? 'text-teal-600 bg-teal-50' : 'hover:text-slate-700'}`}
-                      title="Good answer"
-                      aria-label="Rate answer up"
-                    >
-                      <ThumbsUp className={`w-3.5 h-3.5 ${message.rating === 'up' ? 'fill-teal-600' : ''}`} />
-                    </button>
-                    <button
-                      onClick={() => onRate(message.rating === 'down' ? null : 'down')}
-                      className={`p-1 rounded hover:bg-slate-50 transition-colors ${message.rating === 'down' ? 'text-teal-600 bg-teal-50' : 'hover:text-slate-700'}`}
-                      title="Bad answer"
-                      aria-label="Rate answer down"
-                    >
-                      <ThumbsDown className={`w-3.5 h-3.5 ${message.rating === 'down' ? 'fill-teal-600' : ''}`} />
-                    </button>
-                  </>
-                )}
                 <button
                   onClick={copyText}
                   className="flex items-center space-x-1 hover:text-slate-700 transition-colors p-1 rounded hover:bg-slate-50"

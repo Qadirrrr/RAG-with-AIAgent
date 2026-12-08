@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.db import init_db
-from app.routes import documents, chat, health, stats, auth, workspaces, agents, knowledge, agent_chat, api_keys, ollama, debug, leads, ratings
+from app.routes import documents, chat, health, stats, auth, workspaces, agents, knowledge, agent_chat, api_keys, ollama, debug, leads
 
 # Create tables on import as well as on startup, so TestClient use
 # without a lifespan context manager still has a working database.
@@ -49,8 +49,6 @@ app.include_router(agent_chat.tenant_router)
 app.include_router(agent_chat.public_router)
 app.include_router(leads.tenant_router)
 app.include_router(leads.public_router)
-app.include_router(ratings.tenant_router)
-app.include_router(ratings.public_router)
 app.include_router(api_keys.router)
 app.include_router(debug.router)
 
