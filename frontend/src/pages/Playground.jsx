@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Bot, Plus, MessageSquare, Files } from 'lucide-react';
+import { Bot, Plus, MessageSquare, Files, Trash2, ChevronRight } from 'lucide-react';
 import apiService, { apiError } from '../services/api';
 import { useWorkspace } from '../context/WorkspaceContext';
 import ChatMessage from '../components/ChatMessage';
 import ChatInput from '../components/ChatInput';
-import { Spinner, ErrorBox, EmptyState } from '../components/ui';
+import { Spinner, ErrorBox, EmptyState, Modal, btnSecondary } from '../components/ui';
 
 export default function Playground() {
   const { agentId } = useParams();
@@ -17,6 +17,10 @@ export default function Playground() {
   const [loading, setLoading]            = useState(true);
   const [sending, setSending]            = useState(false);
   const [error, setError]                = useState(null);
+  const [conversations, setConversations] = useState([]);    // all saved chats, newest first
+  const [convError, setConvError]        = useState(null);
+  const [deleteTarget, setDeleteTarget]  = useState(null);   // conversation awaiting delete confirm
+  const [deleting, setDeleting]          = useState(false);
   const endRef = useRef(null);
 
   // Active conversation id is remembered per agent so a closed chat reopens
@@ -40,7 +44,44 @@ export default function Playground() {
     timestamp: new Date().toISOString(),
   });
 
-  // ─── load agent + last open conversation ────────────────────────────────────
+  // Title for a list item: the saved title, or the first user message when
+  // the title is empty or generic.
+  const convTitle = (c) => {
+    const t = (c?.title || '').trim();
+    if (t && t.toLowerCase() !== 'new conversation') return t;
+    const first = (c?.first_message || '').trim();
+    if (first) return first.length > 40 ? `${first.slice(0, 40)}...` : first;
+    return 'New conversation';
+  };
+
+  // One short muted line under the title: message count and date.
+  const convMeta = (c) => {
+    const parts = [];
+    const count = c?.message_count;
+    if (typeof count === 'number') parts.push(`${count} message${count === 1 ? '' : 's'}`);
+    const stamp = c?.updated_at || c?.created_at;
+    if (stamp) {
+      const d = new Date(stamp);
+      if (!Number.isNaN(d.getTime())) {
+        parts.push(d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
+      }
+    }
+    return parts.join(' · ');
+  };
+
+  // ─── load agent + conversation list + last open conversation ────────────────
+
+  const loadConversations = useCallback(async () => {
+    if (!selectedId || !agentId) return;
+    try {
+      const list = await apiService.getConversations(selectedId, agentId);
+      setConversations(Array.isArray(list) ? list : []);
+      setConvError(null);
+    } catch (_) {
+      // Non-blocking: the chat itself keeps working without the list.
+      setConvError('Could not load previous conversations.');
+    }
+  }, [selectedId, agentId]);
 
   const openConversation = useCallback(async (convId, agentObj) => {
     try {
@@ -66,6 +107,7 @@ export default function Playground() {
       const agentData = await apiService.getAgent(selectedId, agentId);
       const a = agentData.agent || agentData;
       setAgent(a);
+      loadConversations();
       // Reopen the conversation this agent had open; greeting only when
       // there is genuinely no conversation to reopen.
       const storedId = readStoredConvId();
@@ -82,7 +124,7 @@ export default function Playground() {
     } finally {
       setLoading(false);
     }
-  }, [selectedId, agentId, openConversation]);
+  }, [selectedId, agentId, openConversation, loadConversations]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -98,14 +140,38 @@ export default function Playground() {
   // ─── actions ────────────────────────────────────────────────────────────────
 
   const startNew = () => {
+    // Nothing is deleted: the previous chat stays saved server-side and
+    // remains in the list below.
     setActiveConvId(null);
     persistActiveConv(null);
     setMessages(agent ? [makeGreeting(agent)] : []);
     setError(null);
+    loadConversations();
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiService.deleteConversation(selectedId, agentId, deleteTarget.id);
+      setConversations((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+      if (deleteTarget.id === activeConvId) {
+        setActiveConvId(null);
+        persistActiveConv(null);
+        setMessages(agent ? [makeGreeting(agent)] : []);
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(apiError(err, 'Could not delete conversation.'));
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const send = async (text) => {
     setError(null);
+    const wasNew = !activeConvId;
     const userMsg = { role: 'user', content: text, timestamp: new Date().toISOString() };
     setMessages((prev) => [...prev, userMsg]);
     setSending(true);
@@ -119,6 +185,8 @@ export default function Playground() {
       if (data.conversation_id) {
         setActiveConvId(data.conversation_id);
         persistActiveConv(data.conversation_id);
+        // A brand-new chat was just created: show it in the list at once.
+        if (wasNew) loadConversations();
       }
 
       setMessages((prev) => [
@@ -195,57 +263,151 @@ export default function Playground() {
 
       <ErrorBox message={error} onRetry={load} />
 
-      {/* ── Chat panel: one full-width chat ── */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-13rem)] min-h-[420px] lg:h-[calc(100vh-10.5rem)] lg:min-h-[480px]">
+      <div className="grid gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] items-start">
 
-        {/* Chat header strip */}
-        <div className="px-5 py-3 border-b border-slate-100 flex items-center gap-2 bg-slate-50/60">
-          <MessageSquare className="w-4 h-4 text-teal-600" />
-          <span className="text-sm font-semibold text-slate-700">
-            {isNewChat ? 'New conversation' : (agent?.name || 'Chat')}
-          </span>
-          {!isNewChat && (
-            <span className="ml-auto text-xs text-slate-400">
-              {messages.length} messages
-            </span>
-          )}
-        </div>
-
-        {/* Messages */}
-        <div className={`flex-1 overflow-y-auto p-4 sm:p-6 ${showCenteredGreeting ? 'flex flex-col justify-center' : 'space-y-4'}`}>
-          {showCenteredGreeting ? (
-            <div className="max-w-lg w-full mx-auto space-y-3">
-              {messages.map((m, i) => (
-                <ChatMessage key={i} message={m} />
-              ))}
-              <p className="text-center text-xs text-slate-400">
-                Ask a question to get started.
+        {/* ── Conversations panel: every saved chat, newest first ── */}
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-100 flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-teal-600" />
+            <span className="text-sm font-semibold text-slate-700">Conversations</span>
+          </div>
+          <div className="p-3">
+            <button
+              onClick={startNew}
+              className="w-full inline-flex items-center justify-between gap-2 bg-teal-50 text-teal-700 font-semibold px-3.5 py-2.5 rounded-xl text-sm hover:bg-teal-100 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Plus className="w-4 h-4" /> New chat
+              </span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="px-3 pb-3 max-h-48 overflow-y-auto lg:max-h-[55vh]">
+            {convError && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-2">
+                {convError}
               </p>
-            </div>
-          ) : (
-            <>
-              {messages.map((m, i) => (
-                <ChatMessage key={i} message={m} />
-              ))}
-            </>
-          )}
-
-          {/* Typing indicator */}
-          {sending && (
-            <div className="flex justify-start py-2" aria-label="Loading">
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3 flex items-center space-x-1.5">
-                <div className="w-2 h-2 rounded-full bg-teal-500 animate-bounce" />
-                <div className="w-2 h-2 rounded-full bg-teal-500 animate-bounce [animation-delay:-.3s]" />
-                <div className="w-2 h-2 rounded-full bg-teal-500 animate-bounce [animation-delay:-.5s]" />
-              </div>
-            </div>
-          )}
-          <div ref={endRef} />
+            )}
+            {conversations.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-4">
+                No previous conversations yet.
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {conversations.map((c) => (
+                  <li key={c.id}>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openConversation(c.id, agent)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') openConversation(c.id, agent); }}
+                      className={`group flex items-start gap-2 rounded-xl border px-3 py-2.5 cursor-pointer transition-colors ${
+                        activeConvId === c.id
+                          ? 'bg-teal-50 border-teal-200'
+                          : 'border-transparent hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-slate-800 truncate">
+                          {convTitle(c)}
+                        </p>
+                        {convMeta(c) && (
+                          <p className="text-xs text-slate-400 mt-0.5">{convMeta(c)}</p>
+                        )}
+                      </div>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setDeleteTarget(c); }}
+                        className="shrink-0 p-1 rounded-lg text-slate-400 opacity-60 hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 transition-colors"
+                        aria-label={`Delete conversation ${convTitle(c)}`}
+                        title="Delete conversation"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
 
-        {/* Input */}
-        <ChatInput onSendMessage={send} isLoading={sending} />
+        {/* ── Chat panel ── */}
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-13rem)] min-h-[420px] lg:h-[calc(100vh-10.5rem)] lg:min-h-[480px]">
+
+          {/* Chat header strip */}
+          <div className="px-5 py-3 border-b border-slate-100 flex items-center gap-2 bg-slate-50/60">
+            <MessageSquare className="w-4 h-4 text-teal-600" />
+            <span className="text-sm font-semibold text-slate-700">
+              {isNewChat ? 'New conversation' : (agent?.name || 'Chat')}
+            </span>
+            {!isNewChat && (
+              <span className="ml-auto text-xs text-slate-400">
+                {messages.length} messages
+              </span>
+            )}
+          </div>
+
+          {/* Messages */}
+          <div className={`flex-1 overflow-y-auto p-4 sm:p-6 ${showCenteredGreeting ? 'flex flex-col justify-center' : 'space-y-4'}`}>
+            {showCenteredGreeting ? (
+              <div className="max-w-lg w-full mx-auto space-y-3">
+                {messages.map((m, i) => (
+                  <ChatMessage key={i} message={m} />
+                ))}
+                <p className="text-center text-xs text-slate-400">
+                  Ask a question to get started.
+                </p>
+              </div>
+            ) : (
+              <>
+                {messages.map((m, i) => (
+                  <ChatMessage key={i} message={m} />
+                ))}
+              </>
+            )}
+
+            {/* Typing indicator */}
+            {sending && (
+              <div className="flex justify-start py-2" aria-label="Loading">
+                <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3 flex items-center space-x-1.5">
+                  <div className="w-2 h-2 rounded-full bg-teal-500 animate-bounce" />
+                  <div className="w-2 h-2 rounded-full bg-teal-500 animate-bounce [animation-delay:-.3s]" />
+                  <div className="w-2 h-2 rounded-full bg-teal-500 animate-bounce [animation-delay:-.5s]" />
+                </div>
+              </div>
+            )}
+            <div ref={endRef} />
+          </div>
+
+          {/* Input */}
+          <ChatInput onSendMessage={send} isLoading={sending} />
+        </div>
       </div>
+
+      {/* ── Delete confirmation ── */}
+      {deleteTarget && (
+        <Modal title="Delete conversation" onClose={() => { if (!deleting) setDeleteTarget(null); }}>
+          <p className="text-sm text-slate-600">
+            Delete &ldquo;{convTitle(deleteTarget)}&rdquo;? This cannot be undone.
+          </p>
+          <div className="flex justify-end gap-2 mt-6">
+            <button
+              onClick={() => setDeleteTarget(null)}
+              disabled={deleting}
+              className={btnSecondary}
+            >
+              Cancel
+            </button>
+            <button
+              onClick={confirmDelete}
+              disabled={deleting}
+              className="inline-flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors disabled:opacity-60"
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
