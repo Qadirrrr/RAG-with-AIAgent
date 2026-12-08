@@ -280,7 +280,7 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         "2. If the question cannot be answered directly from the provided Facts, you MUST say: 'I do not have that information.' Do NOT attempt to answer using external or general knowledge.\n"
         "3. NEVER use pre-trained world knowledge, general facts, or assumptions outside the Facts.\n"
         "4. Include exact names, numbers, dates, and details from the Facts.\n"
-        "5. Answer directly and professionally. NEVER say 'Based on', 'According to', 'From the provided knowledge', 'In the document', or mention 'facts/context/sources'. Start directly with the answer.\n"
+        "5. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
         "6. Format cleanly with short paragraphs or bullet points."
     )
 

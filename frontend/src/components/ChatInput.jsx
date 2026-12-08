@@ -40,7 +40,7 @@ export default function ChatInput({ onSendMessage, isLoading, onClearChat, disab
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={disabled ? "Chat unavailable (check backend connection)" : "Ask a question about your documents... (Press Enter to send)"}
+            placeholder={disabled ? "Chat unavailable (check backend connection)" : "Ask a question... (Press Enter to send)"}
             aria-label="Type your message"
             disabled={isLoading || disabled}
             className="w-full bg-transparent resize-none px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:outline-none max-h-36 disabled:opacity-50"

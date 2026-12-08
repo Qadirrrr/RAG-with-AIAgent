@@ -106,7 +106,7 @@ _META_PREFIX_RE = re.compile(
     r"(?:provided|given|available|above|shared|uploaded|stored|following)\s+"
     r")*(?:"
     r"knowledge(?:\s+base)?|reference(?:\s+information)?|information|context|data|"
-    r"facts|details|document|documents|text|source|sources|resume|cv|profile"
+    r"facts|details|documents?|text|sources?|resume|cv|profile"
     r")(?:\s+(?:provided|above|given|available|shared))?\s*[,:\-\u2013\u2014]?\s*",
     re.IGNORECASE,
 )
@@ -114,6 +114,17 @@ _INLINE_SOURCE_RE = re.compile(r"\s*[\(\[]\s*Source\s*:[^\)\]]+[\)\]]", re.IGNOR
 # Catch any remaining sentence that starts with a meta-disclosure phrase
 _META_SENTENCE_RE = re.compile(
     r"^(?:based\s+on\s+(?:the\s+)?(?:provided|given|available|above)?\s*(?:knowledge|information|context|document|data|facts)[^,\n]*[,\n]\s*)",
+    re.IGNORECASE,
+)
+# Lead-ins that name the document as the speaker ("The document states that ...",
+# "As mentioned in the document, ..."): strip only the lead-in, keep the fact.
+_DOC_VERB_PREFIX_RE = re.compile(
+    r"^\s*(?:the\s+documents?|this\s+document)\s+"
+    r"(?:says?|states?|mentions?|shows?|indicates?|notes?|lists?|contains?|provides?)\s+(?:that\s+)?",
+    re.IGNORECASE,
+)
+_AS_MENTIONED_RE = re.compile(
+    r"^\s*as\s+(?:mentioned|stated|noted|described|explained)\s+in\s+(?:the\s+)?(?:documents?|text|above|knowledge|context)[^,\n]*[,\n]\s*",
     re.IGNORECASE,
 )
 
@@ -126,6 +137,8 @@ def clean_answer_text(text: str) -> str:
     # Strip up to three chained meta-prefixes if present
     for _ in range(3):
         next_cleaned = _META_PREFIX_RE.sub("", cleaned, count=1).lstrip()
+        next_cleaned = _DOC_VERB_PREFIX_RE.sub("", next_cleaned, count=1).lstrip()
+        next_cleaned = _AS_MENTIONED_RE.sub("", next_cleaned, count=1).lstrip()
         if next_cleaned == cleaned:
             break
         cleaned = next_cleaned
@@ -288,7 +301,7 @@ class RAGAgentService:
             "1. Answer using ONLY the Facts provided below. Do not invent names, dates, numbers, skills or details that are not in the Facts, and do not answer from general knowledge when the Facts do not cover the question.\n"
             "2. Say 'I do not have that information.' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
             "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
-            "4. Answer directly and professionally as if you know the facts. NEVER say 'Based on', 'According to', 'From the provided knowledge', 'In the document', or mention 'facts/context/sources'. Start directly with the answer.\n"
+            "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
             "5. Format cleanly with short paragraphs or bullet points."
         )
         user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
