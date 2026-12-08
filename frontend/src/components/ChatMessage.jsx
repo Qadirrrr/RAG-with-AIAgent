@@ -57,10 +57,10 @@ function linkifyUrls(text) {
 }
 
 const markdownComponents = {
-  p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
-  ul: ({ children }) => <ul className="list-disc pl-5 mb-3 space-y-1.5 last:mb-0">{children}</ul>,
-  ol: ({ children }) => <ol className="list-decimal pl-5 mb-3 space-y-1.5 last:mb-0">{children}</ol>,
-  li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+  p: ({ children }) => <p className="mb-3 last:mb-0 leading-[1.7]">{children}</p>,
+  ul: ({ children }) => <ul className="list-disc list-outside pl-6 mb-3 space-y-2 last:mb-0">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal list-outside pl-6 mb-3 space-y-2 last:mb-0">{children}</ol>,
+  li: ({ children }) => <li className="pl-1 leading-[1.7] marker:text-slate-500">{children}</li>,
   strong: ({ children }) => <strong className="font-semibold text-slate-900">{children}</strong>,
   em: ({ children }) => <em className="not-italic">{children}</em>,
   h1: ({ children }) => <h3 className="text-base font-semibold text-slate-900 mb-2 mt-1">{children}</h3>,

@@ -78,7 +78,13 @@
     '#rag-widget-panel.open{visibility:visible;opacity:1;transform:translateY(0);transition:opacity 200ms ease,transform 200ms ease}',
     '#rag-widget-head{background:#0F766E;color:#fff;padding:14px 16px;font-weight:600;font-size:14px}',
     '#rag-widget-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}',
-    '.rag-msg{max-width:85%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap;word-break:break-word}',
+    '.rag-msg{max-width:85%;padding:10px 13px;border-radius:12px;font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}',
+    '.rag-msg p{margin:0 0 8px;white-space:pre-wrap}',
+    '.rag-msg p:last-child{margin-bottom:0}',
+    '.rag-msg ul,.rag-msg ol{margin:0 0 8px;padding-left:22px;list-style-position:outside}',
+    '.rag-msg ul:last-child,.rag-msg ol:last-child{margin-bottom:0}',
+    '.rag-msg li{margin:0 0 6px;padding-left:2px;line-height:1.6}',
+    '.rag-msg li:last-child{margin-bottom:0}',
     '.rag-msg.user{align-self:flex-end;background:#0F766E;color:#fff}',
     '.rag-msg.assistant{align-self:flex-start;background:#f1f5f9;color:#1e293b}',
     '.rag-msg code{font-family:ui-monospace,Menlo,Consolas,monospace;background:#1e293b;color:#f8fafc;border-radius:6px;padding:1px 6px;font-size:12.5px}',
@@ -194,8 +200,7 @@
       }
     });
   }
-  function renderRichText(el, text) {
-    el.textContent = '';
+  function appendRichInline(el, text) {
     var parts = String(text || '').split(/(`[^`]*`)/g);
     parts.forEach(function (part) {
       if (part.length >= 2 && part.charAt(0) === '`' && part.charAt(part.length - 1) === '`') {
@@ -206,6 +211,52 @@
         appendTextWithLinks(el, part);
       }
     });
+  }
+  // Block structure: consecutive "- " / "• " lines become a real <ul> and
+  // consecutive "1. " lines a real <ol>, so wrapped lines hang under the
+  // item text (not under the bullet/number) with spacing between items.
+  // Other lines become paragraphs. Safe DOM nodes only, no innerHTML.
+  function renderRichText(el, text) {
+    el.textContent = '';
+    var lines = String(text || '').split('\n');
+    var list = null;      // current <ul>/<ol> being filled
+    var listType = null;  // 'ul' | 'ol'
+    var lastItem = null;
+    var para = [];
+    function flushPara() {
+      if (!para.length) return;
+      var p = document.createElement('p');
+      appendRichInline(p, para.join('\n'));
+      el.appendChild(p);
+      para = [];
+    }
+    function closeList() { list = null; listType = null; lastItem = null; }
+    lines.forEach(function (line) {
+      var bullet = line.match(/^\s*[-*\u2022]\s+(.*)$/);
+      var numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      var type = bullet ? 'ul' : (numbered ? 'ol' : null);
+      if (type) {
+        flushPara();
+        if (!list || listType !== type) {
+          list = document.createElement(type);
+          listType = type;
+          el.appendChild(list);
+        }
+        lastItem = document.createElement('li');
+        appendRichInline(lastItem, (bullet || numbered)[1]);
+        list.appendChild(lastItem);
+      } else if (!line.trim()) {
+        flushPara();
+        closeList();
+      } else if (list && lastItem && /^\s{2,}\S/.test(line)) {
+        // Indented continuation of the previous item.
+        appendRichInline(lastItem, ' ' + line.trim());
+      } else {
+        closeList();
+        para.push(line);
+      }
+    });
+    flushPara();
   }
 
   function render() {
