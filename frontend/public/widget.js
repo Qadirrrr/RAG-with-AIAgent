@@ -66,10 +66,11 @@
   restoreMessages();
 
   var css = [
-    '#rag-widget-btn{position:fixed;bottom:20px;right:20px;width:56px;height:56px;border-radius:50%;background:#0F766E;color:#fff;border:none;cursor:pointer;font-size:24px;z-index:9999;box-shadow:0 8px 24px rgba(15,118,110,.4);padding:0;overflow:hidden;display:flex;align-items:center;justify-content:center}',
+    '#rag-widget-btn{position:fixed;bottom:20px;right:20px;width:56px;height:56px;border-radius:50%;background:#0F766E;color:#fff;border:none;cursor:pointer;font-size:24px;z-index:9999;box-shadow:0 8px 24px rgba(15,118,110,.4);padding:0;overflow:hidden;display:flex;align-items:center;justify-content:center;transition:transform 200ms ease,box-shadow 200ms ease}',
     '#rag-widget-btn img{width:100%;height:100%;object-fit:cover;display:block}',
-    '#rag-widget-panel{position:fixed;bottom:88px;right:20px;width:340px;max-width:calc(100vw - 40px);height:460px;max-height:calc(100vh - 120px);background:#fff;border:1px solid #e2e8f0;border-radius:16px;display:none;flex-direction:column;overflow:hidden;z-index:9999;box-shadow:0 16px 40px rgba(15,23,42,.2);font-family:Inter,system-ui,sans-serif}',
-    '#rag-widget-panel.open{display:flex}',
+    '#rag-widget-btn:hover{transform:scale(1.06)}',
+    '#rag-widget-panel{position:fixed;bottom:88px;right:20px;width:340px;max-width:calc(100vw - 40px);height:460px;max-height:calc(100vh - 120px);background:#fff;border:1px solid #e2e8f0;border-radius:16px;display:flex;flex-direction:column;overflow:hidden;z-index:9999;box-shadow:0 16px 40px rgba(15,23,42,.2);font-family:Inter,system-ui,sans-serif;visibility:hidden;opacity:0;transform:translateY(12px);transition:opacity 200ms ease,transform 200ms ease,visibility 0s linear 200ms}',
+    '#rag-widget-panel.open{visibility:visible;opacity:1;transform:translateY(0);transition:opacity 200ms ease,transform 200ms ease}',
     '#rag-widget-head{background:#0F766E;color:#fff;padding:14px 16px;font-weight:600;font-size:14px}',
     '#rag-widget-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}',
     '.rag-msg{max-width:85%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap;word-break:break-word}',
@@ -77,16 +78,27 @@
     '.rag-msg.assistant{align-self:flex-start;background:#f1f5f9;color:#1e293b}',
     '#rag-widget-form{display:flex;gap:8px;padding:10px;border-top:1px solid #e2e8f0}',
     '#rag-widget-input{flex:1;border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;outline:none}',
-    '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 16px;cursor:pointer;font-weight:600}',
+    '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 16px;cursor:pointer;font-weight:600;transition:filter 150ms ease,transform 150ms ease}',
+    '#rag-widget-send:hover{filter:brightness(1.1)}',
+    '#rag-widget-send:active{transform:scale(.96)}',
     '#rag-widget-suggestions{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}',
-    '.rag-sugg{border:1px solid #ccfbf1;background:#f0fdfa;color:#0f766e;border-radius:9999px;padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit;text-align:left}',
+    '.rag-sugg{border:1px solid #ccfbf1;background:#f0fdfa;color:#0f766e;border-radius:9999px;padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit;text-align:left;animation:rag-fade-in 200ms ease}',
     '.rag-sugg:hover{background:#ccfbf1}',
     '#rag-widget-lead{padding:14px;border-bottom:1px solid #e2e8f0;display:flex;flex-direction:column;gap:8px}',
     '.rag-lead-title{font-size:13px;font-weight:600;color:#1e293b}',
     '#rag-lead-name,#rag-lead-email{border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;outline:none;width:100%;box-sizing:border-box;font-family:inherit}',
     '#rag-lead-submit{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:9px 12px;cursor:pointer;font-weight:600;font-size:14px}',
     '#rag-lead-skip{background:none;border:none;color:#64748b;cursor:pointer;font-size:12px;text-decoration:underline;padding:2px}',
-    '#rag-lead-error{color:#dc2626;font-size:12px}'
+    '#rag-lead-error{color:#dc2626;font-size:12px}',
+    '@keyframes rag-typing-bounce{0%,60%,100%{transform:translateY(0);opacity:.5}30%{transform:translateY(-4px);opacity:1}}',
+    '.rag-typing{display:flex;gap:4px;align-items:center;align-self:flex-start;background:#f1f5f9;border-radius:12px;padding:11px 12px}',
+    '.rag-typing span{width:6px;height:6px;border-radius:50%;background:#64748b;display:inline-block;animation:rag-typing-bounce 1.2s infinite ease-in-out}',
+    '.rag-typing span:nth-child(2){animation-delay:.15s}',
+    '.rag-typing span:nth-child(3){animation-delay:.3s}',
+    '@keyframes rag-msg-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}',
+    '#rag-widget-body > .rag-msg:last-child{animation:rag-msg-in 200ms ease}',
+    '@keyframes rag-fade-in{from{opacity:0}to{opacity:1}}',
+    '@keyframes rag-btn-pop{0%{transform:scale(1)}40%{transform:scale(1.12)}100%{transform:scale(1)}}'
   ].join('\n');
   var style = document.createElement('style');
   style.textContent = css;
@@ -237,6 +249,9 @@
     panel.classList.toggle('open', open);
     setLauncherIcon();
     if (open) {
+      btn.style.animation = 'none';
+      void btn.offsetWidth;
+      btn.style.animation = 'rag-btn-pop 250ms ease';
       loadSuggestions();
       showLeadFormIfNeeded();
     }
@@ -305,21 +320,42 @@
       });
   }
 
+  // Animated typing indicator (three bouncing dots). It is a DOM
+  // element only — never part of messages, so it is never saved and
+  // never survives a reload. Shown on send, removed on answer or error.
+  var typingEl = null;
+  function showTyping() {
+    hideTyping();
+    typingEl = document.createElement('div');
+    typingEl.className = 'rag-typing';
+    typingEl.setAttribute('aria-label', 'Assistant is typing');
+    typingEl.innerHTML = '<span></span><span></span><span></span>';
+    body.appendChild(typingEl);
+    body.scrollTop = body.scrollHeight;
+  }
+  function hideTyping() {
+    if (typingEl) {
+      if (typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
+      typingEl = null;
+    }
+  }
+
   function sendText(text) {
     text = (text || '').trim();
     if (!text) return;
     messages.push({ role: 'user', content: text });
-    messages.push({ role: 'assistant', content: 'Thinking...' });
     render();
+    showTyping();
     postChat(text, conversationId, false, function (res) {
+      hideTyping();
       if (res.status === 200 && res.data && res.data.conversation_id) {
         conversationId = res.data.conversation_id;
         storeSet(CONV_KEY, conversationId);
       }
       if (res.data) {
-        messages[messages.length - 1] = { role: 'assistant', content: res.data.response || res.data.answer || 'Sorry, I could not answer that.' };
+        messages.push({ role: 'assistant', content: res.data.response || res.data.answer || 'Sorry, I could not answer that.' });
       } else {
-        messages[messages.length - 1] = { role: 'assistant', content: 'Sorry, the agent is unavailable right now. Please try again later.' };
+        messages.push({ role: 'assistant', content: 'Sorry, the agent is unavailable right now. Please try again later.' });
       }
       render();
     });
