@@ -178,6 +178,12 @@ _ROMAN_URDU_WORDS = frozenset({
     "sakti", "sakte", "hoga", "hogi", "honge", "naam", "umar", "kaam",
     "allah", "hafiz", "khuda", "kuch", "koi", "sab", "kabhi", "abhi",
     "aaj", "kal", "phir", "bohat", "bahut", "zyada",
+    # Common chat spelling variants (Qadir's real spellings, 2026-12-08).
+    # Collision words stay excluded on purpose: "main", "the", "do",
+    # "par", and "ha" (laughter false-positive risk).
+    "kesa", "kesy", "kaisay", "mjhy", "mujhy", "kia", "nhi", "chahye",
+    "bht", "boht", "thk", "jab", "tab", "konsa", "konsi", "kitna",
+    "kitni", "kiun", "idhar", "udhar",
 })
 _URDU_SCRIPT_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
 
@@ -207,7 +213,17 @@ def language_note_for(language: str) -> str:
                 "reorder, or summarise away facts when switching language. Technical and product names "
                 "(PushMsgs, React, Tailwind, Node.js, Express, PostgreSQL, Redis, and any other name "
                 "from the Facts) must stay in English EXACTLY as written — never transliterate, "
-                "translate, or split them (never write 'React act' for React).")
+                "translate, or split them (never write 'React act' for React). "
+                "Write PROFESSIONAL Roman Urdu: use standard, consistent spellings throughout the "
+                "whole answer (hai, kya, kaise, mein, aap, karna, hota, chahiye, batao, samajh, "
+                "asaan) — never mix random spelling variants in one answer. Use natural, correct "
+                "Roman Urdu word order and grammar; never write garbled or awkward sentences. Do "
+                "not use Urdu script, and do not mix in English sentences (single English technical "
+                "words and names are fine). "
+                "STYLE EXAMPLE ONLY (copy this style, not its facts — always answer from the Facts, "
+                "never from this example): Q: 'PushMsg kya hai?' A: 'PushMsgs ek self-hosted web "
+                "push notification platform hai. Is se website owners apni website connect karke "
+                "subscribers ko notifications bhej sakte hain, ek hi dashboard se.'")
     return "Answer in English."
 
 
