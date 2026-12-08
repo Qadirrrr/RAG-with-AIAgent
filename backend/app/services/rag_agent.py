@@ -235,6 +235,86 @@ def refusal_for(language: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Roman Urdu two-pass: compose in English, then translate
+#
+# The 7B model generates garbled Roman Urdu when asked to compose in it
+# directly (wrong verb forms, broken word order), even with the style
+# guide above. So Roman Urdu answers are built in two passes: pass 1
+# composes the answer in ENGLISH from the Facts (the normal prompt,
+# without the Roman Urdu rendering instruction), pass 2 translates that
+# finished English answer into professional Roman Urdu with the
+# dedicated prompt below. English answers stay single-pass. Trade-off
+# (owner's order: accuracy first, speed later): a Roman Urdu answer
+# costs two model calls, so it takes roughly twice as long.
+# ---------------------------------------------------------------------------
+
+ROMAN_URDU_TRANSLATION_SYSTEM_PROMPT = (
+    "You are a professional English-to-Roman-Urdu translator. "
+    "Translate the given English answer into professional Roman Urdu "
+    "(Urdu written in the Latin alphabet).\n"
+    "STRICT RULES (MUST FOLLOW):\n"
+    "1. Translate ONLY: keep the same facts, the same order, and about "
+    "the same length. Add nothing, drop nothing, and do not answer any "
+    "question yourself.\n"
+    "2. Write professional Roman Urdu with standard spellings (hai, kya, "
+    "kaise, mein, aap), natural word order, and short clear sentences. "
+    "One idea per sentence, subject first.\n"
+    "3. Grammar: use 'hai/hain' for the present; use 'kiya hai', "
+    "'banaya hai', or 'istemal kiya gaya hai' for completed work. NEVER "
+    "end a sentence with 'hota hai' unless describing a general habit.\n"
+    "4. Preserve EXACTLY, without translating or transliterating: "
+    "technical and product names (PushMsgs, React, YOLOv8, PyQt, "
+    "Flutter, Firebase, and any other name in the text), backtick code "
+    "spans, markdown links and URLs, and the numbered/bullet list "
+    "structure including its numbering.\n"
+    "5. Output ONLY the Roman Urdu translation. No preamble, no "
+    "explanation, no English sentences.\n"
+    "Example: English: 'Ghulam Qadir developed Vision X using Python "
+    "and YOLOv8. He has experience in AI application development.' "
+    "Roman Urdu: 'Ghulam Qadir ne Python aur YOLOv8 istemal karke "
+    "Vision X banaya hai. Unhein AI application development ka "
+    "experience hai.'"
+)
+
+
+def _extract_llm_text(result) -> str:
+    """Plain text out of an LLM invoke result (str or list content)."""
+    content = getattr(result, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and part.get("text"):
+                parts.append(part["text"])
+            elif isinstance(part, str):
+                parts.append(part)
+        return "\n".join(parts) if parts else str(content)
+    return str(content) if content else ""
+
+
+def _translation_messages(english_text: str):
+    return [
+        SystemMessage(content=ROMAN_URDU_TRANSLATION_SYSTEM_PROMPT),
+        HumanMessage(content=f"Translate this answer into Roman Urdu:\n\n{english_text}"),
+    ]
+
+
+async def translate_to_roman_urdu(llm, english_text: str) -> str:
+    """Pass 2: translate a finished English answer into Roman Urdu."""
+    result = await llm.ainvoke(_translation_messages(english_text))
+    return _extract_llm_text(result).strip()
+
+
+async def stream_translate_to_roman_urdu(llm, english_text: str):
+    """Pass 2 (streaming): yield Roman Urdu translation tokens live."""
+    async for chunk in llm.astream(_translation_messages(english_text)):
+        token = _chunk_text(chunk)
+        if token:
+            yield token
+
+
+# ---------------------------------------------------------------------------
 # Basic conversation (greetings / small talk)
 #
 # A greeting has no relevant document chunks, so without this the strict
@@ -482,8 +562,12 @@ class RAGAgentService:
                         ))
 
         # 2. Build prompt from the agent's own instructions and language.
-        lang_note = language_note_for(language)
-        refusal_sentence = refusal_for(language)
+        # Roman Urdu two-pass: pass 1 composes in English (no Roman Urdu
+        # rendering instruction); the finished answer is translated in
+        # pass 2 below. English answers are single-pass, unchanged.
+        compose_language = "en" if language == "ur" else language
+        lang_note = language_note_for(compose_language)
+        refusal_sentence = refusal_for(compose_language)
         custom = f"\nAgent instructions: {instructions}" if instructions else ""
 
         if not context_parts:
@@ -502,7 +586,7 @@ class RAGAgentService:
             f"{lang_note}\n"
             "STRICT RULES (MUST FOLLOW):\n"
             "1. Answer using ONLY the Facts provided below. Do not invent names, dates, numbers, skills or details that are not in the Facts, and do not answer from general knowledge when the Facts do not cover the question.\n"
-            "2. Say '{refusal_sentence}' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
+            f"2. Say '{refusal_sentence}' ONLY when the Facts contain nothing relevant to the question at all. If the Facts contain the answer, answer it from the Facts even when it takes a small obvious step to connect them: a question about 'my name' is answered by the name shown in the Facts, a question about 'my skills' by the skills listed in them, and a question about a person or topic in the Facts by what the Facts say about them. Never refuse when the answer is in the Facts.\n"
             "3. Include exact names, dates, numbers, skills, and details directly as stated in the Facts.\n"
             "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
             "5. Format cleanly with short paragraphs or bullet points.\n"
@@ -545,8 +629,20 @@ class RAGAgentService:
                 output_text = "\n".join(parts) if parts else str(result.content)
 
             output_text = clean_meta_prefix(output_text.strip())
-            if not output_text:
+            if not output_text or output_text == refusal_for("en"):
+                # Empty output / English refusal draft: answer with the
+                # mirrored refusal directly, no translation call needed.
                 output_text = refusal_for(language)
+            elif language == "ur":
+                # Pass 2: translate the finished English answer. The
+                # FINAL Roman Urdu text is what is returned (and saved
+                # by the caller), never the English draft.
+                try:
+                    translated = await translate_to_roman_urdu(llm, output_text)
+                    if translated:
+                        output_text = translated
+                except Exception as e:
+                    logger.warning(f"[RAG] Roman Urdu translation failed, keeping English draft: {e}")
 
             if not agent_id:
                 storage_service.increment_questions()
@@ -653,8 +749,11 @@ class RAGAgentService:
 
         # 2. Build prompt from the agent's own instructions and language.
         # (System prompt copied verbatim from answer_question — keep in sync.)
-        lang_note = language_note_for(language)
-        refusal_sentence = refusal_for(language)
+        # Roman Urdu two-pass: pass 1 composes in English below; pass 2
+        # streams the Roman Urdu translation. English streams as before.
+        compose_language = "en" if language == "ur" else language
+        lang_note = language_note_for(compose_language)
+        refusal_sentence = refusal_for(compose_language)
         custom = f"\nAgent instructions: {instructions}" if instructions else ""
 
         if not context_parts:
@@ -692,10 +791,23 @@ class RAGAgentService:
 
         messages.append(HumanMessage(content=user_prompt))
 
-        # 3. Stream the model's tokens, cleaned through the holdback.
+        # 3. Generate. English: stream tokens through the holdback as
+        # before. Roman Urdu: run pass 1 (English compose) to
+        # completion first (typing dots show meanwhile), then stream
+        # pass 2 translation tokens live. The caller saves the
+        # accumulated yielded text, i.e. the final Roman Urdu answer.
         try:
-            async for token in _stream_cleaned(llm, messages):
-                yield token
+            if language == "ur":
+                draft = clean_meta_prefix(
+                    _extract_llm_text(await llm.ainvoke(messages)).strip())
+                if not draft or draft == refusal_for("en"):
+                    yield refusal_for(language)
+                    return
+                async for token in stream_translate_to_roman_urdu(llm, draft):
+                    yield token
+            else:
+                async for token in _stream_cleaned(llm, messages):
+                    yield token
         except Exception as e:
             error_str = str(e)
             if "429" in error_str or "quota" in error_str.lower():

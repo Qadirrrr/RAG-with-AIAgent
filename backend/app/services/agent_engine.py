@@ -273,8 +273,12 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         except Exception:
             pre_context = ""
 
-    lang_note = language_note_for(language)
-    refusal_sentence = refusal_for(language)
+    # Roman Urdu two-pass: the agent composes in English (pass 1, no
+    # Roman Urdu rendering instruction); the finished answer is
+    # translated in pass 2 below. English is single-pass, unchanged.
+    compose_language = "en" if language == "ur" else language
+    lang_note = language_note_for(compose_language)
+    refusal_sentence = refusal_for(compose_language)
     custom = f"\nChatbot instructions: {instructions}" if instructions else ""
     system_prompt = (
         f"You are {agent_name}, a professional and helpful assistant."
@@ -321,8 +325,18 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
     if out_messages:
         output_text = _extract_text(out_messages[-1].content)
     output_text = clean_meta_prefix(output_text.strip())
-    if not output_text:
+    if not output_text or output_text == refusal_for("en"):
         output_text = refusal_for(language)
+    elif language == "ur":
+        # Pass 2: translate the finished English answer; the FINAL
+        # Roman Urdu text is returned (and saved by the caller).
+        from app.services.rag_agent import translate_to_roman_urdu
+        try:
+            translated = await translate_to_roman_urdu(llm, output_text)
+            if translated:
+                output_text = translated
+        except Exception:
+            pass  # keep the English draft rather than failing the answer
 
     return ChatResponse(
         response=output_text,
