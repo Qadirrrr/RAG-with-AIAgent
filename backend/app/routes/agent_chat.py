@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from app.db import Agent, ApiKey, Conversation, Message, Subscription, UsageEvent, ensure_free_subscription, get_db
 from app.deps import get_current_user, get_workspace_or_404
-from app.models.schemas import ConversationListOut, ConversationOut, DocumentSource, MessageOut, PublicChatRequest, TenantChatRequest, TenantChatResponse, WidgetConfigOut
+from app.models.schemas import ConversationListOut, ConversationOut, DocumentSource, MessageOut, PublicChatRequest, SuggestedQuestionsOut, TenantChatRequest, TenantChatResponse, WidgetConfigOut
 from app.services.rag_agent import rag_agent_service
+from app.services.suggested_questions import get_suggested_questions
 
 tenant_router = APIRouter(prefix="/api/workspaces", tags=["tenant-chat"])
 public_router = APIRouter(prefix="/api/public", tags=["public-chat"])
@@ -179,6 +180,16 @@ def delete_conversation(workspace_id: str, agent_id: str, conversation_id: str,
     return {"ok": True}
 
 
+@tenant_router.get("/{workspace_id}/agents/{agent_id}/suggested-questions", response_model=SuggestedQuestionsOut)
+async def suggested_questions(workspace_id: str, agent_id: str,
+                              user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """3-4 questions built from this agent's own documents (cached, empty when it has none)."""
+    ws = get_workspace_or_404(workspace_id, user, db)
+    agent = _get_agent_in_workspace(db, ws, agent_id)
+    questions = await get_suggested_questions(db, agent)
+    return SuggestedQuestionsOut(questions=questions)
+
+
 def _api_key_or_401(db: Session, request: Request) -> ApiKey:
     """Resolve the X-Agent-Key header (or ?key=) to an active ApiKey row."""
     provided = request.headers.get("X-Agent-Key") or request.query_params.get("key") or ""
@@ -217,6 +228,21 @@ def widget_config(request: Request, db: Session = Depends(get_db)):
         icon=icon,
         icon_url=icon_url,
         agent_name=agent.name)
+
+
+@public_router.get("/agents/{key}/suggested-questions", response_model=SuggestedQuestionsOut)
+async def public_suggested_questions(key: str, db: Session = Depends(get_db)):
+    """Suggested questions for the website widget, keyed by API key in the path."""
+    key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    api_key = db.query(ApiKey).filter(ApiKey.key_hash == key_hash, ApiKey.is_active == True).first()
+    if not api_key:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key.")
+    agent = db.query(Agent).filter(Agent.id == api_key.agent_id).first()
+    if not agent:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key.")
+    _require_active(agent)
+    questions = await get_suggested_questions(db, agent)
+    return SuggestedQuestionsOut(questions=questions)
 
 
 @public_router.post("/chat", response_model=TenantChatResponse)

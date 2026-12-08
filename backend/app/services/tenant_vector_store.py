@@ -137,6 +137,36 @@ class TenantVectorStore:
         except Exception:
             return -1
 
+    def sample_chunks(self, agent_id: str, limit: int = 12) -> List[dict]:
+        """Return a few raw chunks (text + document name) for suggestions.
+
+        Used to ground suggested questions in the agent's real content.
+        Returns [] on any failure; never raises.
+        """
+        try:
+            store = self.get_store(agent_id)
+            if store is None:
+                return []
+            try:
+                result = store.get(limit=max(1, int(limit)))
+            except TypeError:
+                result = store.get()
+            texts = (result or {}).get("documents") or []
+            metadatas = (result or {}).get("metadatas") or []
+            out = []
+            for text, meta in zip(texts, metadatas):
+                if text:
+                    out.append({
+                        "text": text,
+                        "document_name": (meta or {}).get("document_name", ""),
+                    })
+                if len(out) >= limit:
+                    break
+            return out
+        except Exception as e:
+            print(f"Could not sample chunks for agent {agent_id}: {e}")
+            return []
+
     def search_with_scores(self, agent_id: str, query: str, k: int = 5) -> List[dict]:
         """Return chunks + their relevance scores for debug/diagnostic use."""
         store = self.get_store(agent_id)

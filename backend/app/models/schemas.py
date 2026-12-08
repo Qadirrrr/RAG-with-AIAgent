@@ -276,6 +276,11 @@ class ConversationListOut(BaseModel):
     updated_at: Optional[datetime] = None
 
 
+class SuggestedQuestionsOut(BaseModel):
+    """3-4 questions built from an agent's own documents (empty when it has none)."""
+    questions: List[str] = []
+
+
 class PlanOut(BaseModel):
     id: str
     name: str

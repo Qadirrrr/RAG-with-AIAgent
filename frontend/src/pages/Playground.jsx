@@ -19,6 +19,7 @@ export default function Playground({ onPlaygroundHeader }) {
   const [error, setError]                = useState(null);
   const [conversations, setConversations] = useState([]);    // all saved chats, newest first
   const [convError, setConvError]        = useState(null);
+  const [suggestions, setSuggestions]    = useState([]);     // questions built from this agent's documents
   const [deleteTarget, setDeleteTarget]  = useState(null);   // conversation awaiting delete confirm
   const [deleting, setDeleting]          = useState(false);
   const endRef = useRef(null);
@@ -138,10 +139,23 @@ export default function Playground({ onPlaygroundHeader }) {
   useEffect(() => {
     setMessages([]);
     setActiveConvId(null);
+    setSuggestions([]);
   }, [selectedId, agentId]);
 
   // Auto-scroll
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, sending]);
+
+  // Suggested questions: only for a new/empty chat, hidden silently on error.
+  useEffect(() => {
+    if (!selectedId || !agentId || activeConvId || messages.length > 1) return;
+    let cancelled = false;
+    apiService.getSuggestedQuestions(selectedId, agentId)
+      .then((data) => {
+        if (!cancelled) setSuggestions(Array.isArray(data?.questions) ? data.questions : []);
+      })
+      .catch(() => { /* no suggestions: chips simply stay hidden */ });
+    return () => { cancelled = true; };
+  }, [selectedId, agentId, activeConvId, messages.length]);
 
   // ─── actions ────────────────────────────────────────────────────────────────
 
@@ -334,6 +348,21 @@ export default function Playground({ onPlaygroundHeader }) {
                 <p className="text-center text-xs text-slate-400">
                   Ask a question to get started.
                 </p>
+                {suggestions.length > 0 && (
+                  <div className="flex flex-wrap justify-center gap-2 pt-1">
+                    {suggestions.map((q, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => send(q)}
+                        disabled={sending}
+                        className="text-xs font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-full px-3 py-1.5 transition-colors disabled:opacity-60"
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               <>

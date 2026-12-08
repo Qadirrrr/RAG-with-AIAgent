@@ -77,7 +77,10 @@
     '.rag-msg.assistant{align-self:flex-start;background:#f1f5f9;color:#1e293b}',
     '#rag-widget-form{display:flex;gap:8px;padding:10px;border-top:1px solid #e2e8f0}',
     '#rag-widget-input{flex:1;border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;outline:none}',
-    '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 16px;cursor:pointer;font-weight:600}'
+    '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 16px;cursor:pointer;font-weight:600}',
+    '#rag-widget-suggestions{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}',
+    '.rag-sugg{border:1px solid #ccfbf1;background:#f0fdfa;color:#0f766e;border-radius:9999px;padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit;text-align:left}',
+    '.rag-sugg:hover{background:#ccfbf1}'
   ].join('\n');
   var style = document.createElement('style');
   style.textContent = css;
@@ -91,6 +94,7 @@
   var panel = document.createElement('div');
   panel.id = 'rag-widget-panel';
   panel.innerHTML = '<div id="rag-widget-head">AI Assistant</div><div id="rag-widget-body"></div>' +
+    '<div id="rag-widget-suggestions"></div>' +
     '<form id="rag-widget-form"><input id="rag-widget-input" placeholder="Type your message..." autocomplete="off"/><button id="rag-widget-send" type="submit">Send</button></form>';
   document.body.appendChild(panel);
 
@@ -133,7 +137,43 @@
       body.appendChild(d);
     });
     body.scrollTop = body.scrollHeight;
+    // Once the visitor has asked something, the suggestion chips go away.
+    var hasUserMsg = messages.some(function (m) { return m.role === 'user'; });
+    if (hasUserMsg) {
+      var suggBox = panel.querySelector('#rag-widget-suggestions');
+      if (suggBox) suggBox.innerHTML = '';
+    }
     saveMessages();
+  }
+
+  // Suggested questions, built from this chatbot's own documents. Shown
+  // only while the visitor has not asked anything yet; failures hide
+  // silently so the chat always keeps working.
+  var suggestionsLoaded = false;
+  function renderSuggestions(qs) {
+    var box = panel.querySelector('#rag-widget-suggestions');
+    if (!box) return;
+    box.innerHTML = '';
+    (qs || []).slice(0, 4).forEach(function (q) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'rag-sugg';
+      b.textContent = q;
+      b.addEventListener('click', function () { sendText(q); });
+      box.appendChild(b);
+    });
+  }
+  function loadSuggestions() {
+    if (suggestionsLoaded) return;
+    if (messages.some(function (m) { return m.role === 'user'; })) return;
+    suggestionsLoaded = true;
+    fetch(apiUrl + '/api/public/agents/' + encodeURIComponent(agentKey) + '/suggested-questions')
+      .then(function (r) {
+        if (!r.ok) throw new Error('suggestions ' + r.status);
+        return r.json();
+      })
+      .then(function (data) { renderSuggestions((data && data.questions) || []); })
+      .catch(function () { /* hide silently */ });
   }
 
   function applyConfig(data) {
@@ -182,6 +222,7 @@
     open = !open;
     panel.classList.toggle('open', open);
     setLauncherIcon();
+    if (open) loadSuggestions();
   });
 
   function postChat(text, convId, retried, onDone) {
@@ -208,12 +249,9 @@
       });
   }
 
-  panel.querySelector('#rag-widget-form').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var input = panel.querySelector('#rag-widget-input');
-    var text = input.value.trim();
+  function sendText(text) {
+    text = (text || '').trim();
     if (!text) return;
-    input.value = '';
     messages.push({ role: 'user', content: text });
     messages.push({ role: 'assistant', content: 'Thinking...' });
     render();
@@ -229,5 +267,14 @@
       }
       render();
     });
+  }
+
+  panel.querySelector('#rag-widget-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var input = panel.querySelector('#rag-widget-input');
+    var text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    sendText(text);
   });
 })();
