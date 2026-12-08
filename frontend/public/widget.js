@@ -81,6 +81,9 @@
     '#rag-widget-suggestions{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}',
     '.rag-sugg{border:1px solid #ccfbf1;background:#f0fdfa;color:#0f766e;border-radius:9999px;padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit;text-align:left}',
     '.rag-sugg:hover{background:#ccfbf1}',
+    '.rag-rate{display:flex;gap:4px;padding:0 2px 2px;align-self:flex-start}',
+    '.rag-rate-btn{background:none;border:1px solid transparent;border-radius:8px;cursor:pointer;font-size:14px;padding:2px 6px;line-height:1}',
+    '.rag-rate-btn.active{background:#f0fdfa;border-color:#ccfbf1}',
     '#rag-widget-lead{padding:14px;border-bottom:1px solid #e2e8f0;display:flex;flex-direction:column;gap:8px}',
     '.rag-lead-title{font-size:13px;font-weight:600;color:#1e293b}',
     '#rag-lead-name,#rag-lead-email{border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;outline:none;width:100%;box-sizing:border-box;font-family:inherit}',
@@ -149,6 +152,26 @@
       d.textContent = m.content;
       if (m.role === 'user') d.style.background = config.color;
       body.appendChild(d);
+      // Rating thumbs under assistant answers that have a server id.
+      if (m.role === 'assistant' && m.id) {
+        var row = document.createElement('div');
+        row.className = 'rag-rate';
+        var up = document.createElement('button');
+        up.type = 'button';
+        up.className = 'rag-rate-btn' + (m.rating === 'up' ? ' active' : '');
+        up.textContent = '👍';
+        up.setAttribute('aria-label', 'Good answer');
+        up.addEventListener('click', function () { rateWidgetMessage(m, m.rating === 'up' ? null : 'up'); });
+        var down = document.createElement('button');
+        down.type = 'button';
+        down.className = 'rag-rate-btn' + (m.rating === 'down' ? ' active' : '');
+        down.textContent = '👎';
+        down.setAttribute('aria-label', 'Bad answer');
+        down.addEventListener('click', function () { rateWidgetMessage(m, m.rating === 'down' ? null : 'down'); });
+        row.appendChild(up);
+        row.appendChild(down);
+        body.appendChild(row);
+      }
     });
     body.scrollTop = body.scrollHeight;
     // Once the visitor has asked something, the suggestion chips go away.
@@ -158,6 +181,23 @@
       if (suggBox) suggBox.innerHTML = '';
     }
     saveMessages();
+  }
+
+  // Rate an assistant answer from the widget (optimistic, reverts on failure).
+  function rateWidgetMessage(msg, rating) {
+    var prev = msg.rating || null;
+    msg.rating = rating;
+    render();
+    fetch(apiUrl + '/api/public/chat/rating', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Agent-Key': agentKey },
+      body: JSON.stringify({ agent_key: agentKey, conversation_id: conversationId, message_id: msg.id, rating: rating })
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('rating ' + r.status);
+        return r.json();
+      })
+      .catch(function () { msg.rating = prev; render(); });
   }
 
   // Suggested questions, built from this chatbot's own documents. Shown
@@ -317,7 +357,7 @@
         storeSet(CONV_KEY, conversationId);
       }
       if (res.data) {
-        messages[messages.length - 1] = { role: 'assistant', content: res.data.response || res.data.answer || 'Sorry, I could not answer that.' };
+        messages[messages.length - 1] = { role: 'assistant', content: res.data.response || res.data.answer || 'Sorry, I could not answer that.', id: res.data.message_id || undefined };
       } else {
         messages[messages.length - 1] = { role: 'assistant', content: 'Sorry, the agent is unavailable right now. Please try again later.' };
       }

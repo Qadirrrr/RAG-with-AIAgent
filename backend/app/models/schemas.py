@@ -215,6 +215,7 @@ class TenantChatResponse(BaseModel):
     response: str
     sources: List[DocumentSource] = []
     agent_steps: Optional[List[str]] = []
+    message_id: Optional[str] = None  # server id of the saved assistant message (for rating)
 
 
 class PublicChatRequest(BaseModel):
@@ -250,6 +251,7 @@ class MessageOut(BaseModel):
     role: str
     content: str
     sources: List[DocumentSource] = []
+    rating: Optional[str] = None  # "up", "down", or null
     created_at: Optional[datetime] = None
 
 
@@ -293,6 +295,17 @@ class LeadOut(BaseModel):
     name: str
     email: str
     created_at: Optional[datetime] = None
+
+
+class RatingRequest(BaseModel):
+    rating: Optional[str] = None  # "up", "down", or null to clear
+
+
+class PublicRatingRequest(BaseModel):
+    agent_key: Optional[str] = None
+    conversation_id: str
+    message_id: str
+    rating: Optional[str] = None  # "up", "down", or null to clear
 
 
 class PlanOut(BaseModel):

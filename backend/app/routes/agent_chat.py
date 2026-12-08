@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.db import Agent, ApiKey, Conversation, Message, Subscription, UsageEvent, ensure_free_subscription, get_db
 from app.deps import get_current_user, get_workspace_or_404
+from app.models.message_rating import MessageRating
 from app.models.schemas import ConversationListOut, ConversationOut, DocumentSource, MessageOut, PublicChatRequest, SuggestedQuestionsOut, TenantChatRequest, TenantChatResponse, WidgetConfigOut
 from app.services.rag_agent import rag_agent_service
 from app.services.suggested_questions import get_suggested_questions
@@ -79,12 +80,13 @@ async def _run_chat(db: Session, agent: Agent, workspace_id: str, sub: Subscript
 
     sources = result.sources if agent.show_citations else []
     stored = json.dumps([s.model_dump(mode="json") for s in sources]) if sources else "[]"
-    db.add(Message(conversation_id=conversation.id, role="assistant", content=result.response,
-                   sources=stored))
+    assistant_message = Message(conversation_id=conversation.id, role="assistant", content=result.response,
+                   sources=stored)
+    db.add(assistant_message)
     db.commit()
     _record_usage(db, workspace_id, agent.id, sub)
     return TenantChatResponse(conversation_id=conversation.id, response=result.response,
-                              sources=sources, agent_steps=[])
+                              sources=sources, agent_steps=[], message_id=assistant_message.id)
 
 
 @tenant_router.post("/{workspace_id}/agents/{agent_id}/chat", response_model=TenantChatResponse)
@@ -153,6 +155,12 @@ def get_conversation(workspace_id: str, agent_id: str, conversation_id: str,
     conv = _get_conversation_in_agent(db, ws, agent, conversation_id)
     rows = db.query(Message).filter(Message.conversation_id == conv.id).order_by(
         Message.created_at.asc()).all()
+    # Attach each assistant message's rating (if any) so reloads show it.
+    ratings = {}
+    if rows:
+        rating_rows = db.query(MessageRating).filter(
+            MessageRating.message_id.in_([m.id for m in rows])).all()
+        ratings = {r.message_id: r.rating for r in rating_rows}
     out_messages = []
     for m in rows:
         sources = []
@@ -162,7 +170,8 @@ def get_conversation(workspace_id: str, agent_id: str, conversation_id: str,
             except Exception:
                 sources = []
         out_messages.append(MessageOut(
-            id=m.id, role=m.role, content=m.content, sources=sources, created_at=m.created_at))
+            id=m.id, role=m.role, content=m.content, sources=sources,
+            rating=ratings.get(m.id), created_at=m.created_at))
     return ConversationOut(
         id=conv.id, agent_id=conv.agent_id, workspace_id=conv.workspace_id,
         title=conv.title, channel=conv.channel, created_at=conv.created_at, messages=out_messages)
@@ -175,6 +184,10 @@ def delete_conversation(workspace_id: str, agent_id: str, conversation_id: str,
     ws = get_workspace_or_404(workspace_id, user, db)
     agent = _get_agent_in_workspace(db, ws, agent_id)
     conv = _get_conversation_in_agent(db, ws, agent, conversation_id)
+    # Ratings live in their own table; remove them before the messages go.
+    msg_ids = [r[0] for r in db.query(Message.id).filter(Message.conversation_id == conv.id).all()]
+    if msg_ids:
+        db.query(MessageRating).filter(MessageRating.message_id.in_(msg_ids)).delete(synchronize_session=False)
     db.delete(conv)
     db.commit()
     return {"ok": True}

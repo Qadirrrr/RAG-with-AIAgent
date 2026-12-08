@@ -212,9 +212,11 @@ export default function Playground({ onPlaygroundHeader }) {
       setMessages((prev) => [
         ...prev,
         {
+          id: data.message_id || undefined,
           role: 'assistant',
           content: data.response || data.answer || 'No response returned.',
           sources: data.sources || [],
+          rating: null,
           timestamp: new Date().toISOString(),
         },
       ]);
@@ -231,6 +233,19 @@ export default function Playground({ onPlaygroundHeader }) {
       ]);
     } finally {
       setSending(false);
+    }
+  };
+
+  // ─── rate an assistant answer ─────────────────────────────────────────────
+  // Optimistic: show the new rating at once, revert if the server refuses.
+  const rateMessage = async (msg, rating) => {
+    if (!msg.id || !activeConvId) return;
+    const next = msg.rating === rating ? null : rating;
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, rating: next } : m)));
+    try {
+      await apiService.rateMessage(selectedId, agentId, activeConvId, msg.id, next);
+    } catch (_) {
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, rating: msg.rating || null } : m)));
     }
   };
 
@@ -343,7 +358,7 @@ export default function Playground({ onPlaygroundHeader }) {
             {showCenteredGreeting ? (
               <div className="max-w-lg w-full mx-auto space-y-3">
                 {messages.map((m, i) => (
-                  <ChatMessage key={i} message={m} />
+                  <ChatMessage key={i} message={m} onRate={(rating) => rateMessage(m, rating)} />
                 ))}
                 <p className="text-center text-xs text-slate-400">
                   Ask a question to get started.
@@ -367,7 +382,7 @@ export default function Playground({ onPlaygroundHeader }) {
             ) : (
               <>
                 {messages.map((m, i) => (
-                  <ChatMessage key={i} message={m} />
+                  <ChatMessage key={i} message={m} onRate={(rating) => rateMessage(m, rating)} />
                 ))}
               </>
             )}
