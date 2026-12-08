@@ -68,7 +68,11 @@
   var css = [
     '#rag-widget-btn{position:fixed;bottom:20px;right:20px;width:56px;height:56px;border-radius:50%;background:#0F766E;color:#fff;border:none;cursor:pointer;font-size:24px;z-index:9999;box-shadow:0 8px 24px rgba(15,118,110,.4);padding:0;overflow:hidden;display:flex;align-items:center;justify-content:center;transition:transform 200ms ease,box-shadow 200ms ease}',
     '#rag-widget-btn img{width:100%;height:100%;object-fit:cover;display:block}',
-    '#rag-widget-btn:hover{transform:scale(1.06)}',
+    '#rag-widget-btn:not(.rag-pulse):hover{transform:scale(1.06)}',
+    '#rag-widget-btn svg,#rag-widget-btn img{transition:transform 200ms ease}',
+    '#rag-widget-btn.rag-pulse:hover svg,#rag-widget-btn.rag-pulse:hover img{transform:scale(1.12)}',
+    '@keyframes rag-btn-pulse{0%,100%{transform:scale(1);box-shadow:0 8px 24px rgba(15,118,110,.4),0 0 0 0 rgba(15,118,110,.35)}50%{transform:scale(1.08);box-shadow:0 8px 28px rgba(15,118,110,.45),0 0 0 14px rgba(15,118,110,0)}}',
+    '#rag-widget-btn.rag-pulse{animation:rag-btn-pulse 2s ease-in-out infinite}',
     '#rag-widget-panel{position:fixed;bottom:88px;right:20px;width:340px;max-width:calc(100vw - 40px);height:460px;max-height:calc(100vh - 120px);background:#fff;border:1px solid #e2e8f0;border-radius:16px;display:flex;flex-direction:column;overflow:hidden;z-index:9999;box-shadow:0 16px 40px rgba(15,23,42,.2);font-family:Inter,system-ui,sans-serif;visibility:hidden;opacity:0;transform:translateY(12px);transition:opacity 200ms ease,transform 200ms ease,visibility 0s linear 200ms}',
     '#rag-widget-panel.open{visibility:visible;opacity:1;transform:translateY(0);transition:opacity 200ms ease,transform 200ms ease}',
     '#rag-widget-head{background:#0F766E;color:#fff;padding:14px 16px;font-weight:600;font-size:14px}',
@@ -107,6 +111,7 @@
   var btn = document.createElement('button');
   btn.id = 'rag-widget-btn';
   btn.setAttribute('aria-label', 'Open chat');
+  btn.classList.add('rag-pulse');
   document.body.appendChild(btn);
 
   var panel = document.createElement('div');
@@ -247,6 +252,7 @@
   btn.addEventListener('click', function () {
     open = !open;
     panel.classList.toggle('open', open);
+    btn.classList.toggle('rag-pulse', !open);
     setLauncherIcon();
     if (open) {
       btn.style.animation = 'none';
@@ -254,6 +260,9 @@
       btn.style.animation = 'rag-btn-pop 250ms ease';
       loadSuggestions();
       showLeadFormIfNeeded();
+    } else {
+      // Clear the one-shot pop so the CSS pulse class can take over.
+      btn.style.animation = '';
     }
   });
 
@@ -420,3 +429,4 @@
     sendText(text);
   });
 })();
+
