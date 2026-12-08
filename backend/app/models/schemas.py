@@ -281,6 +281,20 @@ class SuggestedQuestionsOut(BaseModel):
     questions: List[str] = []
 
 
+class LeadCreate(BaseModel):
+    name: str
+    email: str
+
+
+class LeadOut(BaseModel):
+    id: str
+    workspace_id: str
+    agent_id: str
+    name: str
+    email: str
+    created_at: Optional[datetime] = None
+
+
 class PlanOut(BaseModel):
     id: str
     name: str

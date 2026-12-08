@@ -80,7 +80,13 @@
     '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 16px;cursor:pointer;font-weight:600}',
     '#rag-widget-suggestions{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}',
     '.rag-sugg{border:1px solid #ccfbf1;background:#f0fdfa;color:#0f766e;border-radius:9999px;padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit;text-align:left}',
-    '.rag-sugg:hover{background:#ccfbf1}'
+    '.rag-sugg:hover{background:#ccfbf1}',
+    '#rag-widget-lead{padding:14px;border-bottom:1px solid #e2e8f0;display:flex;flex-direction:column;gap:8px}',
+    '.rag-lead-title{font-size:13px;font-weight:600;color:#1e293b}',
+    '#rag-lead-name,#rag-lead-email{border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;outline:none;width:100%;box-sizing:border-box;font-family:inherit}',
+    '#rag-lead-submit{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:9px 12px;cursor:pointer;font-weight:600;font-size:14px}',
+    '#rag-lead-skip{background:none;border:none;color:#64748b;cursor:pointer;font-size:12px;text-decoration:underline;padding:2px}',
+    '#rag-lead-error{color:#dc2626;font-size:12px}'
   ].join('\n');
   var style = document.createElement('style');
   style.textContent = css;
@@ -93,7 +99,15 @@
 
   var panel = document.createElement('div');
   panel.id = 'rag-widget-panel';
-  panel.innerHTML = '<div id="rag-widget-head">AI Assistant</div><div id="rag-widget-body"></div>' +
+  panel.innerHTML = '<div id="rag-widget-head">AI Assistant</div>' +
+    '<div id="rag-widget-lead" style="display:none">' +
+    '<div class="rag-lead-title">Before we start, tell us who you are</div>' +
+    '<input id="rag-lead-name" placeholder="Your name" autocomplete="name"/>' +
+    '<input id="rag-lead-email" placeholder="Your email" type="email" autocomplete="email"/>' +
+    '<div id="rag-lead-error"></div>' +
+    '<button id="rag-lead-submit" type="button">Start chatting</button>' +
+    '<button id="rag-lead-skip" type="button">Skip for now</button></div>' +
+    '<div id="rag-widget-body"></div>' +
     '<div id="rag-widget-suggestions"></div>' +
     '<form id="rag-widget-form"><input id="rag-widget-input" placeholder="Type your message..." autocomplete="off"/><button id="rag-widget-send" type="submit">Send</button></form>';
   document.body.appendChild(panel);
@@ -222,8 +236,50 @@
     open = !open;
     panel.classList.toggle('open', open);
     setLauncherIcon();
-    if (open) loadSuggestions();
+    if (open) {
+      loadSuggestions();
+      showLeadFormIfNeeded();
+    }
   });
+
+  // Lead capture: ask once for name + email at the top of the panel.
+  // Never asked again once submitted or skipped (per agent key).
+  var LEAD_KEY = 'rag_widget_lead_' + storeSuffix;
+  var LEAD_SKIP_KEY = 'rag_widget_lead_skip_' + storeSuffix;
+  function leadDone() { return !!storeGet(LEAD_KEY) || !!storeGet(LEAD_SKIP_KEY); }
+  function showLeadFormIfNeeded() {
+    var form = panel.querySelector('#rag-widget-lead');
+    if (!form) return;
+    form.style.display = leadDone() ? 'none' : 'flex';
+  }
+  panel.querySelector('#rag-lead-submit').addEventListener('click', function () {
+    var name = panel.querySelector('#rag-lead-name').value.trim();
+    var email = panel.querySelector('#rag-lead-email').value.trim();
+    var err = panel.querySelector('#rag-lead-error');
+    if (!name) { err.textContent = 'Please enter your name.'; return; }
+    var at = email.indexOf('@');
+    if (at <= 0 || email.indexOf('.', at) < 0) { err.textContent = 'Please enter a valid email address.'; return; }
+    err.textContent = '';
+    fetch(apiUrl + '/api/public/leads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Agent-Key': agentKey },
+      body: JSON.stringify({ name: name, email: email })
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('lead ' + r.status);
+        return r.json();
+      })
+      .then(function () {
+        storeSet(LEAD_KEY, JSON.stringify({ name: name, email: email }));
+        showLeadFormIfNeeded();
+      })
+      .catch(function () { err.textContent = 'Could not save. Please try again.'; });
+  });
+  panel.querySelector('#rag-lead-skip').addEventListener('click', function () {
+    storeSet(LEAD_SKIP_KEY, '1');
+    showLeadFormIfNeeded();
+  });
+  showLeadFormIfNeeded();
 
   function postChat(text, convId, retried, onDone) {
     fetch(apiUrl + '/api/public/chat', {

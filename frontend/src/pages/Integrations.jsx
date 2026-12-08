@@ -9,6 +9,7 @@ export default function Integrations() {
   const [agents, setAgents] = useState([]);
   const [agentId, setAgentId] = useState('');
   const [keys, setKeys] = useState([]);
+  const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [keyName, setKeyName] = useState('');
@@ -66,6 +67,23 @@ export default function Integrations() {
   useEffect(() => {
     loadKeys();
   }, [loadKeys]);
+
+  const loadLeads = useCallback(async () => {
+    if (!selectedId || !agentId) {
+      setLeads([]);
+      return;
+    }
+    try {
+      const list = await apiService.getLeads(selectedId, agentId);
+      setLeads(list || []);
+    } catch (_) {
+      // Non-blocking: the leads table simply stays empty.
+    }
+  }, [selectedId, agentId]);
+
+  useEffect(() => {
+    loadLeads();
+  }, [loadLeads]);
 
   const copy = async (text, id) => {
     try {
@@ -274,6 +292,42 @@ print("Conversation ID:", data["conversation_id"])`;
                 </div>
               );
             })}
+          </div>
+        )}
+      </div>
+
+      {/* Leads Section */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs">
+        <h2 className="text-base font-semibold text-slate-800">Leads</h2>
+        <p className="text-xs text-slate-500 mt-1">
+          Visitors who shared their name and email in the website widget.
+        </p>
+        {leads.length === 0 ? (
+          <p className="text-xs text-slate-400 mt-4 py-2">No leads yet.</p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
+                  <th className="py-2 pr-4 font-semibold">Name</th>
+                  <th className="py-2 pr-4 font-semibold">Email</th>
+                  <th className="py-2 font-semibold">Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {leads.map((l) => (
+                  <tr key={l.id} className="border-b border-slate-50 last:border-0">
+                    <td className="py-2.5 pr-4 font-medium text-slate-800">{l.name}</td>
+                    <td className="py-2.5 pr-4 text-slate-600">{l.email}</td>
+                    <td className="py-2.5 text-slate-400 text-xs">
+                      {l.created_at
+                        ? new Date(l.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+                        : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

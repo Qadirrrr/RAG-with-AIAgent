@@ -107,6 +107,7 @@ export const apiService = {
   getConversation: async (ws, agentId, id) => (await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/conversations/${id}`)).data,
   deleteConversation: async (ws, agentId, id) => (await apiClient.delete(`/api/workspaces/${ws}/agents/${agentId}/conversations/${id}`)).data,
   getSuggestedQuestions: async (ws, agentId) => (await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/suggested-questions`)).data,
+  getLeads: async (ws, agentId) => normalizeList((await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/leads`)).data, ['leads']),
 
   // API keys
   getApiKeys: async (ws, agentId) => normalizeList((await apiClient.get(`/api/workspaces/${ws}/agents/${agentId}/api-keys`)).data, ['api_keys', 'keys']),
