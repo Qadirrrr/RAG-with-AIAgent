@@ -1,9 +1,12 @@
 """Question-language handling for chat answers.
 
-Roman Urdu and Urdu-script questions are understood and glossed to
-English for retrieval, but every final answer is written in English.
-Keeping this logic dependency-free makes it easy to test and avoids
-circular imports between the RAG, agent, and vector-store services.
+Answers mirror the question language: English questions get English
+answers, while Roman Urdu, Urdu-script, and mixed Roman Urdu/English
+questions get Roman Urdu answers. Roman Urdu is glossed to English for
+retrieval, and the grounded answer is composed in English first before
+being translated to Roman Urdu for accuracy. Keeping this logic
+dependency-free makes it easy to test and avoids circular imports
+between the RAG, agent, and vector-store services.
 """
 
 import re
@@ -11,14 +14,105 @@ from typing import Optional
 
 
 ENGLISH_REFUSAL = "I do not have that information."
+ROMAN_URDU_REFUSAL = "Mere paas ye maloomat nahi hain."
+
+
+def refusal_for_language(language: str) -> str:
+    """Return the grounded-answer refusal in the user's language."""
+    return ROMAN_URDU_REFUSAL if language == "ur" else ENGLISH_REFUSAL
+
+
+def fallback_message(language: str, kind: str, model: str = "",
+                     error: str = "") -> str:
+    """Return a user-facing fallback in the question language."""
+    if language == "ur":
+        if kind == "unavailable":
+            model_text = f" `{model}`" if model else ""
+            return (
+                "AI model is waqt dastiyab nahi hai. Server par Ollama "
+                f"chal raha ho aur{model_text} model pull ho, phir dobara "
+                "koshish karein."
+            )
+        if kind == "rate_limit":
+            return (
+                "AI service ki had poori ho gayi hai. Barah-e-karam kuch "
+                "dair baad dobara koshish karein."
+            )
+        if kind == "timeout":
+            return (
+                "Jawab mein zyada waqt lag raha hai. Barah-e-karam dobara "
+                "koshish karein."
+            )
+        if kind == "error" and error:
+            return f"Jawab banane mein masla aa gaya hai: {error}"
+        return "Jawab banane mein masla aa gaya hai. Dobara koshish karein."
+
+    if kind == "unavailable":
+        return (
+            "The self-hosted Ollama service is not available. Please check "
+            "that Ollama is running on the server and that the model "
+            f"'{model}' is pulled (ollama pull {model}), then try again."
+        )
+    if kind == "rate_limit":
+        return "AI provider rate limit/quota reached. Please wait a few seconds and try again."
+    if kind == "timeout":
+        return "The assistant is taking longer than expected. Please try again."
+    if kind == "error" and error:
+        return f"Error generating answer: {error}"
+    return "Something went wrong while generating a response. Please try again."
+
 
 ENGLISH_ANSWER_NOTE = (
-    "Understand the question even when it is written in Roman Urdu, "
-    "Urdu script, or a mix of Roman Urdu and English. Always write "
-    "the whole final answer in English only, even if the question, "
-    "conversation history, or agent instructions use another language. "
-    "Do not answer in Roman Urdu or Urdu script."
+    "The question is in English. Write the whole final answer in "
+    "English only, even if the conversation history or agent "
+    "instructions use another language."
 )
+
+ROMAN_URDU_DRAFT_NOTE = (
+    "The question is in Roman Urdu, Urdu script, or a mix of Roman "
+    "Urdu and English. First compose the complete grounded answer in "
+    "English only, in short complete proper sentences. This English "
+    "text is only a draft and will be translated into Roman Urdu "
+    "afterwards, so do not write Roman Urdu or Urdu script in the draft."
+)
+
+ROMAN_URDU_TRANSLATION_PROMPT = (
+    "You are a professional English to Roman Urdu translator. "
+    "Translate ONLY the finished English answer provided by the user "
+    "into clean, professional Roman Urdu. Output only the Roman Urdu "
+    "translation, with no explanation, preamble, or extra text.\n"
+    "STRICT RULES (MUST FOLLOW):\n"
+    "1. Preserve every fact, name, date, number, and detail exactly. "
+    "Do not add, remove, or change any fact, and keep the same order "
+    "and approximate length.\n"
+    "2. Preserve the list structure exactly: keep numbered steps "
+    "numbered in the same order, keep '- ' bullet points, and keep "
+    "line breaks where they separate points.\n"
+    "3. Keep technical and product names exactly as written. Preserve "
+    "backticked commands, code, file paths, and technical identifiers "
+    "exactly inside backticks. Preserve markdown links [text](url) "
+    "and bare URLs exactly, and never put a URL inside backticks.\n"
+    "4. Write complete, proper Roman Urdu sentences in natural word "
+    "order and correct sequence. Use professional spellings such as "
+    "'hai', 'hain', 'mein', 'aap', 'kya', 'kaise', and 'chahiye'.\n"
+    "5. Use 'hai' or 'hain' for present facts. For completed work, use "
+    "forms such as 'kiya hai', 'banaya hai', or 'istemal kiya gaya "
+    "hai'. Never end a sentence with 'hota hai' or 'hoti hai' unless "
+    "the English answer explicitly describes a general habit.\n"
+    "6. Never pass through a raw header, contact line, fragment, '|' "
+    "separated text, or symbol dump unchanged. Render any such draft "
+    "content as a proper complete Roman Urdu sentence.\n"
+    "7. Never mention documents, files, sources, translation, or that "
+    "you are translating anything. Start directly with the answer."
+)
+
+
+def roman_urdu_translation_messages(english_answer: str):
+    """System/user text for translating a finished English answer."""
+    return (
+        ROMAN_URDU_TRANSLATION_PROMPT,
+        f"English answer:\n{english_answer}",
+    )
 
 COMPLETE_SENTENCES_RULE = (
     "COMPLETE SENTENCES (MUST FOLLOW): Always answer in complete, "
@@ -140,8 +234,14 @@ def question_with_english_gloss(question: str) -> str:
 
 
 def build_answer_system_prompt(agent_name: str, instructions: str = "",
-                               agent_mode: bool = False) -> str:
-    """Build the shared English-answer prompt for RAG and agent mode."""
+                               agent_mode: bool = False,
+                               user_language: str = "en") -> str:
+    """Build the shared grounded-answer prompt for RAG and agent mode.
+
+    English questions produce the final English answer directly.
+    Roman Urdu questions produce an English draft here; callers then
+    translate that finished draft into Roman Urdu.
+    """
     name = (agent_name or "").strip() or "AI Assistant"
     custom = f"\nAgent instructions: {instructions}" if instructions else ""
     if agent_mode:
@@ -168,10 +268,14 @@ def build_answer_system_prompt(agent_name: str, instructions: str = "",
     numbered_rules = "\n".join(
         f"{index}. {rule}" for index, rule in enumerate(rules, start=1)
     )
+    language_note = (
+        ROMAN_URDU_DRAFT_NOTE if user_language == "ur"
+        else ENGLISH_ANSWER_NOTE
+    )
     return (
         f"You are {name}, a professional and helpful assistant."
         f"{custom}\n"
-        f"{ENGLISH_ANSWER_NOTE}\n"
+        f"{language_note}\n"
         "STRICT RULES (MUST FOLLOW):\n"
         f"{numbered_rules}\n"
         f"{COMPLETE_SENTENCES_RULE}"
@@ -186,8 +290,7 @@ _GREETINGS = {
 _HOW_ARE_YOU = {
     "howareyou", "howareyoutoday", "howareyoudoing",
     "howareyoudoingtoday",
-    # Roman Urdu spellings are recognised as questions, but the reply
-    # below remains English.
+    # Roman Urdu spellings get Roman Urdu replies below.
     "keseho", "kesayho", "kaiseho", "tumkaiseho", "kesehain",
     "kesayhain", "kaisehain", "aapkaisehain", "kayahalhai",
     "kyahalhai", "kyahaalhai", "kyaaaptheekhain",
@@ -215,10 +318,10 @@ def _normalize_basic_message(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (text or "").strip().lower())
 
 
-def _english_description(description: str) -> str:
-    """First description sentence, only when it is not Roman Urdu."""
+def _description_sentence(description: str, language: str) -> str:
+    """First description sentence, only in the requested language."""
     desc = (description or "").strip()
-    if not desc or detect_user_language(desc) == "ur":
+    if not desc or detect_user_language(desc) != language:
         return ""
     first = desc.split(". ")[0].strip()
     if first and not first.endswith("."):
@@ -229,36 +332,56 @@ def _english_description(description: str) -> str:
 def basic_conversation_reply(message: str, agent_name: str = "",
                              agent_greeting: str = "",
                              agent_description: str = "") -> Optional[str]:
-    """Return an English reply for greetings/small talk, or None.
+    """Return a same-language reply for greetings/small talk, or None.
 
-    Roman Urdu greetings are recognised, but the reply is always in
-    English. A stored greeting or description written in Roman Urdu is
-    not echoed back; the English default is used instead.
+    A stored greeting or description is echoed only when it is already
+    in the user's language; otherwise a same-language default is used.
     """
     key = _normalize_basic_message(message)
     if not key:
         return None
+    language = detect_user_language(message)
     name = (agent_name or "").strip() or "AI Assistant"
 
     if key in _GREETINGS:
         greeting = (agent_greeting or "").strip()
-        if greeting and detect_user_language(greeting) != "ur":
+        if greeting and detect_user_language(greeting) == language:
             return greeting
+        if language == "ur":
+            return "Wa alaikum assalam! Main aap ki kya madad kar sakta hoon?"
         return "Hello! How can I help you today?"
     if key in _HOW_ARE_YOU:
+        if language == "ur":
+            return "Main theek hoon, shukriya! Main aap ki kya madad kar sakta hoon?"
         return "I'm doing well, thank you! How can I help you today?"
     if key in _WHO_ARE_YOU:
-        description = _english_description(agent_description)
+        description = _description_sentence(agent_description, language)
+        if language == "ur":
+            if description:
+                return f"Main {name} hoon. {description}"
+            return (
+                f"Main {name} hoon, aik AI assistant. "
+                "Main aap ki kya madad kar sakta hoon?"
+            )
         if description:
             return f"I am {name}. {description}"
         return f"I am {name}, an AI assistant. How can I help you today?"
     if key in _WHAT_CAN_YOU_DO:
-        description = _english_description(agent_description)
+        description = _description_sentence(agent_description, language)
         if description:
             return description
+        if language == "ur":
+            return (
+                "Main aap ke sawalon ke jawab dene aur maloomat faraham "
+                "karne mein madad kar sakta hoon. Aap kya janna chahte hain?"
+            )
         return "I can answer questions and help with information. What would you like to know?"
     if key in _THANKS:
+        if language == "ur":
+            return "Khush aamdeed! Kya main aap ki mazeed madad kar sakta hoon?"
         return "You're welcome! Is there anything else I can help with?"
     if key in _FAREWELL:
+        if language == "ur":
+            return "Allah Hafiz! Aap ka din acha guzre."
         return "Goodbye! Have a great day!"
     return None

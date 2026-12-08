@@ -10,9 +10,14 @@ from app.config import settings
 from app.services.document_loader import document_loader_service
 from app.services.language import (
     ENGLISH_REFUSAL,
+    basic_conversation_reply,
     build_answer_system_prompt,
+    detect_user_language,
+    fallback_message,
     gloss_query_for_retrieval,
     question_with_english_gloss,
+    refusal_for_language,
+    roman_urdu_translation_messages,
 )
 from app.services.vector_store import vector_store_service
 
@@ -88,10 +93,16 @@ class RAGService:
     # ── Answer ────────────────────────────────────────────────────────────────
 
     async def answer(self, question: str, history: List[Dict[str, str]] = None) -> str:
-        """RAG answer: retrieve → prompt → LLM → clean."""
+        """RAG answer: retrieve → grounded draft → same-language final."""
+        user_language = detect_user_language(question)
+        basic_reply = basic_conversation_reply(question)
+        if basic_reply is not None:
+            return basic_reply
+
         llm = self._get_llm()
         if llm is None:
-            return "The AI model is currently unavailable. Please try again later."
+            return fallback_message(
+                user_language, "unavailable", model=settings.OLLAMA_MODEL)
 
         # 1. Retrieve relevant chunks
         try:
@@ -101,20 +112,23 @@ class RAGService:
             logger.error(f"Retrieval failed: {e}", exc_info=True)
             docs = []
 
-        # 2. Build the shared English-answer prompt. Roman Urdu is
-        # understood as input, never used for the final answer.
-        if docs:
-            context = "\n\n".join(
-                (d.page_content or "").strip()
-                for d in docs if (d.page_content or "").strip()
-            )
-            system_msg = build_answer_system_prompt("AI Assistant")
+        # 2. Build the shared grounded-answer prompt. Roman Urdu uses
+        # an English draft first, then the translation below.
+        context_parts = []
+        for doc in docs:
+            content = (doc.page_content or "").strip()
+            if content and content not in context_parts:
+                context_parts.append(content)
+        if context_parts:
+            context = "\n\n".join(context_parts)
+            system_msg = build_answer_system_prompt(
+                "AI Assistant", user_language=user_language)
             user_content = (
                 f"Facts:\n{context}\n\n"
                 f"Question:\n{question_with_english_gloss(question)}"
             )
         else:
-            return ENGLISH_REFUSAL
+            return refusal_for_language(user_language)
 
         messages = [SystemMessage(content=system_msg)]
         for msg in (history or [])[-6:]:
@@ -128,13 +142,31 @@ class RAGService:
         try:
             result = await llm.ainvoke(messages)
             text = result.content if isinstance(result.content, str) else str(result.content)
-            return _clean(text.strip()) or ENGLISH_REFUSAL
+            draft = _clean(text.strip())
+            if not draft:
+                return refusal_for_language(user_language)
+            if user_language != "ur":
+                return draft
+            if draft == ENGLISH_REFUSAL:
+                return refusal_for_language(user_language)
+            system_prompt, user_prompt = roman_urdu_translation_messages(draft)
+            translation = await llm.ainvoke([
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_prompt),
+            ])
+            translated = (
+                translation.content
+                if isinstance(translation.content, str)
+                else str(translation.content)
+            )
+            return _clean(translated.strip()) or refusal_for_language(
+                user_language)
         except Exception as e:
             err = str(e)
             logger.error(f"LLM call failed: {err}", exc_info=True)
             if "timeout" in err.lower() or "504" in err:
-                return "The assistant is taking longer than expected. Please try again."
-            return "Something went wrong while generating a response. Please try again."
+                return fallback_message(user_language, "timeout")
+            return fallback_message(user_language, "generic")
 
 
 rag_service = RAGService()

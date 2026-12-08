@@ -2,11 +2,11 @@
 
 Self-hosted AI chatbot platform that answers from your uploaded documents.
 Embed it on a website with the chat widget. Ollama-only: no OpenAI/Gemini, no Docker.
-- Document chatbots that understand English and Roman Urdu questions and answer in English
+- Document chatbots that understand English and Roman Urdu questions and answer in the same language
 - Suggested questions, lead capture, and conversation history
 - Website widget and REST API
-**Stack:** React 18, Vite 6, Tailwind CSS 3, FastAPI, LangChain, ChromaDB, PostgreSQL, Ollama (default `qwen2.5:7b` + `bge-m3`; `qwen2.5:14b` is supported when pulled and configured on a larger server).
-**Requirements:** Ubuntu 22.04/24.04, 2 vCPU, 8 GB RAM minimum, 40 GB disk, and a domain pointed to the server. Replace `your-domain.com` below with your domain.
+**Stack:** React 18, Vite 6, Tailwind CSS 3, FastAPI, LangChain, ChromaDB, PostgreSQL, Ollama (default `qwen2.5:7b` + `bge-m3`; for best accuracy on a 16 GB server, use `qwen2.5:14b` + `bge-m3`).
+**Requirements:** Ubuntu 22.04/24.04, 2 vCPU, 8 GB RAM minimum for `qwen2.5:7b` (16 GB recommended for `qwen2.5:14b`), 40 GB disk, and a domain pointed to the server. Replace `your-domain.com` below with your domain.
 
 ## Deploy
 **1. Install software**
@@ -32,10 +32,12 @@ Set these values in `backend/.env` (generate `JWT_SECRET` with `openssl rand -he
 ```env
 DATABASE_URL=postgresql+psycopg2://rag:change-me@localhost:5432/rag_saas
 OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen2.5:7b
 JWT_SECRET=replace-with-a-long-random-secret
 SUPER_ADMIN_EMAIL=you@example.com
 CORS_ORIGINS=https://your-domain.com
 ```
+For a 16 GB accuracy setup, first run `ollama pull qwen2.5:14b`, then set `OLLAMA_MODEL=qwen2.5:14b` and select that model for existing chatbots.
 **4. Install the backend and create its service**
 ```bash
 cd /opt/RAG-with-AIAgent/backend

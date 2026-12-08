@@ -9,10 +9,15 @@ from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from app.config import settings
 from app.services.language import (
     ENGLISH_REFUSAL,
+    ROMAN_URDU_REFUSAL,
     basic_conversation_reply,
     build_answer_system_prompt,
+    detect_user_language,
+    fallback_message,
     gloss_query_for_retrieval,
     question_with_english_gloss,
+    refusal_for_language,
+    roman_urdu_translation_messages,
 )
 from app.services.vector_store import vector_store_service
 from app.services.storage import storage_service
@@ -231,8 +236,9 @@ class RAGAgentService:
         # comes later. The same pinned value reaches agent mode, which
         # reuses the LLM built here.
         temperature = 0.1
-        # Roman Urdu questions are understood (and glossed for
-        # retrieval), but final answers are always English.
+        # Answers mirror the question language. Roman Urdu is glossed
+        # for retrieval and drafted in English, then translated.
+        user_language = detect_user_language(question)
         instructions = agent_config.get("instructions") or ""
         agent_name = agent_config.get("name") or "AI Assistant"
 
@@ -251,10 +257,8 @@ class RAGAgentService:
         llm = self._get_llm(
             provider=provider, model=model, temperature=temperature)
         if not llm:
-            msg = ("The self-hosted Ollama service is not available. "
-                   "Please check that Ollama is running on the server and that the model "
-                   f"'{settings.OLLAMA_MODEL}' is pulled (ollama pull {settings.OLLAMA_MODEL}), "
-                   "then try again.")
+            msg = fallback_message(
+                user_language, "unavailable", model=settings.OLLAMA_MODEL)
             return ChatResponse(
                 response=msg,
                 sources=[],
@@ -327,17 +331,18 @@ class RAGAgentService:
                             snippet=content[:200],
                         ))
 
-        # 2. Build the shared English-answer prompt. Roman Urdu is
-        # understood as input, never used for the final answer.
+        # 2. Build the shared grounded-answer prompt. For Roman Urdu
+        # this produces the English draft translated below.
         if not context_parts:
             return ChatResponse(
-                response=ENGLISH_REFUSAL,
+                response=refusal_for_language(user_language),
                 sources=[],
                 agent_steps=[]
             )
 
         context_text = "\n\n".join(context_parts)
-        system_prompt = build_answer_system_prompt(agent_name, instructions)
+        system_prompt = build_answer_system_prompt(
+            agent_name, instructions, user_language=user_language)
         user_prompt = (
             f"Facts:\n{context_text}\n\n"
             f"Question:\n{question_with_english_gloss(question)}"
@@ -362,7 +367,10 @@ class RAGAgentService:
 
             output_text = clean_meta_prefix(_extract_llm_text(result).strip())
             if not output_text:
-                output_text = ENGLISH_REFUSAL
+                output_text = refusal_for_language(user_language)
+            elif user_language == "ur":
+                output_text = await _translate_draft_to_roman_urdu(
+                    llm, output_text)
 
             if not agent_id:
                 storage_service.increment_questions()
@@ -377,9 +385,10 @@ class RAGAgentService:
         except Exception as e:
             error_str = str(e)
             if "429" in error_str or "quota" in error_str.lower():
-                friendly_msg = "AI provider rate limit/quota reached. Please wait a few seconds and try again."
+                friendly_msg = fallback_message(user_language, "rate_limit")
             else:
-                friendly_msg = f"Error generating answer: {error_str}"
+                friendly_msg = fallback_message(
+                    user_language, "error", error=error_str)
 
             return ChatResponse(
                 response=friendly_msg,
@@ -402,6 +411,7 @@ class RAGAgentService:
         """
         agent_config = agent_config or {}
         temperature = 0.1
+        user_language = detect_user_language(question)
         instructions = agent_config.get("instructions") or ""
         agent_name = agent_config.get("name") or "AI Assistant"
         mode = agent_config.get("mode") or "rag"
@@ -419,10 +429,8 @@ class RAGAgentService:
                             model=agent_config.get("model"),
                             temperature=temperature)
         if not llm:
-            yield ("The self-hosted Ollama service is not available. "
-                   "Please check that Ollama is running on the server and that the model "
-                   f"'{settings.OLLAMA_MODEL}' is pulled (ollama pull {settings.OLLAMA_MODEL}), "
-                   "then try again.")
+            yield fallback_message(
+                user_language, "unavailable", model=settings.OLLAMA_MODEL)
             return
 
         # Agent mode: run the LangGraph engine once, stream its answer as a
@@ -467,14 +475,15 @@ class RAGAgentService:
                 if content and content not in context_parts:
                     context_parts.append(content)
 
-        # 2. Build the same shared English-answer prompt used by
+        # 2. Build the same shared grounded-answer prompt used by
         # answer_question, so streaming cannot drift from normal chat.
         if not context_parts:
-            yield ENGLISH_REFUSAL
+            yield refusal_for_language(user_language)
             return
 
         context_text = "\n\n".join(context_parts)
-        system_prompt = build_answer_system_prompt(agent_name, instructions)
+        system_prompt = build_answer_system_prompt(
+            agent_name, instructions, user_language=user_language)
         user_prompt = (
             f"Facts:\n{context_text}\n\n"
             f"Question:\n{question_with_english_gloss(question)}"
@@ -492,17 +501,29 @@ class RAGAgentService:
 
         messages.append(HumanMessage(content=user_prompt))
 
-        # 3. Stream the single English answer directly. Roman Urdu
-        # questions do not wait for a second translation pass.
+        # 3. English streams directly. Roman Urdu first completes the
+        # grounded English draft, then streams only its translation.
         try:
-            async for token in _stream_cleaned(llm, messages):
-                yield token
+            if user_language == "ur":
+                result = await llm.ainvoke(messages)
+                draft = clean_meta_prefix(
+                    _extract_llm_text(result).strip())
+                if not draft or draft == ENGLISH_REFUSAL:
+                    yield ROMAN_URDU_REFUSAL
+                    return
+                async for token in _stream_roman_urdu_translation(
+                        llm, draft):
+                    yield token
+            else:
+                async for token in _stream_cleaned(llm, messages):
+                    yield token
         except Exception as e:
             error_str = str(e)
             if "429" in error_str or "quota" in error_str.lower():
-                yield "AI provider rate limit/quota reached. Please wait a few seconds and try again."
+                yield fallback_message(user_language, "rate_limit")
             else:
-                yield f"Error generating answer: {error_str}"
+                yield fallback_message(
+                    user_language, "error", error=error_str)
 
 # --- Streaming ---------------------------------------------------------
 # The answer cleaner only ever changes the START of an answer (anchored
@@ -577,6 +598,35 @@ async def _stream_cleaned(llm, messages):
         tail = cleaned[len(emitted):]
         if tail:
             yield tail
+
+
+async def _translate_draft_to_roman_urdu(llm, english_text: str) -> str:
+    """Translate a finished English draft; never return the draft."""
+    if not english_text or english_text == ENGLISH_REFUSAL:
+        return ROMAN_URDU_REFUSAL
+    system_prompt, user_prompt = roman_urdu_translation_messages(
+        english_text)
+    result = await llm.ainvoke([
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt),
+    ])
+    translated = clean_answer_text(_extract_llm_text(result).strip())
+    return translated or ROMAN_URDU_REFUSAL
+
+
+async def _stream_roman_urdu_translation(llm, english_text: str):
+    """Stream only the Roman Urdu translation of an English draft."""
+    if not english_text or english_text == ENGLISH_REFUSAL:
+        yield ROMAN_URDU_REFUSAL
+        return
+    system_prompt, user_prompt = roman_urdu_translation_messages(
+        english_text)
+    messages = [
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt),
+    ]
+    async for token in _stream_cleaned(llm, messages):
+        yield token
 
 
 rag_agent_service = RAGAgentService()

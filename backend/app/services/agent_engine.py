@@ -224,13 +224,17 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
     workspace_id = agent_config.get("workspace_id") or ""
     show_citations = bool(agent_config.get("show_citations"))
     agent_name = agent_config.get("name") or "AI Assistant"
-    # Roman Urdu questions are understood, but final answers are
-    # always English.
+    # Answers mirror the question language. The agent drafts Roman
+    # Urdu answers in English first, then translates the finished draft.
     from app.services.language import (
         ENGLISH_REFUSAL,
         build_answer_system_prompt,
+        detect_user_language,
         question_with_english_gloss,
+        refusal_for_language,
+        roman_urdu_translation_messages,
     )
+    user_language = detect_user_language(question)
     instructions = agent_config.get("instructions") or ""
     max_steps = max(1, int(getattr(settings, "AGENT_MAX_STEPS", 5) or 5))
 
@@ -276,7 +280,8 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
             pre_context = ""
 
     system_prompt = build_answer_system_prompt(
-        agent_name, instructions, agent_mode=True)
+        agent_name, instructions, agent_mode=True,
+        user_language=user_language)
 
     graph = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
 
@@ -311,7 +316,20 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         output_text = _extract_text(out_messages[-1].content)
     output_text = clean_meta_prefix(output_text.strip())
     if not output_text:
-        output_text = ENGLISH_REFUSAL
+        output_text = refusal_for_language(user_language)
+    elif user_language == "ur":
+        if output_text == ENGLISH_REFUSAL:
+            output_text = refusal_for_language(user_language)
+        else:
+            system_prompt, user_prompt = roman_urdu_translation_messages(
+                output_text)
+            translation = await llm.ainvoke([
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_prompt),
+            ])
+            translated = clean_meta_prefix(
+                _extract_text(translation.content).strip())
+            output_text = translated or refusal_for_language(user_language)
 
     return ChatResponse(
         response=output_text,
