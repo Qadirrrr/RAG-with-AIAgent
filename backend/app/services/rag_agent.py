@@ -482,7 +482,8 @@ class RAGAgentService:
             "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
             "5. Format cleanly with short paragraphs or bullet points.\n"
             "6. Answer directly and precisely: start with the answer itself. No preamble, no repeating the question, no hedging words ('maybe', 'possibly', 'it seems', 'it appears', 'likely'), and no roundabout explanation. If the answer is short, keep it short — a few words or one sentence when that is all the Facts support.\n"
-            "7. When the answer contains multiple points, put each point on its own line starting with '- '. Never join points with '•' on one line and never write a list as one running sentence."
+            "7. When the answer contains multiple points, put each point on its own line starting with '- '. Never join points with '•' on one line and never write a list as one running sentence.\n"
+            "8. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description."
         )
         user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
 
@@ -645,7 +646,8 @@ class RAGAgentService:
             "4. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
             "5. Format cleanly with short paragraphs or bullet points.\n"
             "6. Answer directly and precisely: start with the answer itself. No preamble, no repeating the question, no hedging words ('maybe', 'possibly', 'it seems', 'it appears', 'likely'), and no roundabout explanation. If the answer is short, keep it short — a few words or one sentence when that is all the Facts support.\n"
-            "7. When the answer contains multiple points, put each point on its own line starting with '- '. Never join points with '•' on one line and never write a list as one running sentence."
+            "7. When the answer contains multiple points, put each point on its own line starting with '- '. Never join points with '•' on one line and never write a list as one running sentence.\n"
+            "8. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description."
         )
         user_prompt = f"Facts:\n{context_text}\n\nQuestion:\n{question}"
 

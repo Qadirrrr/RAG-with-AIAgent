@@ -81,6 +81,7 @@
     '.rag-msg{max-width:85%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap;word-break:break-word}',
     '.rag-msg.user{align-self:flex-end;background:#0F766E;color:#fff}',
     '.rag-msg.assistant{align-self:flex-start;background:#f1f5f9;color:#1e293b}',
+    '.rag-msg code{font-family:ui-monospace,Menlo,Consolas,monospace;background:#1e293b;color:#f8fafc;border-radius:6px;padding:1px 6px;font-size:12.5px}',
     '#rag-widget-form{display:flex;gap:8px;padding:10px;border-top:1px solid #e2e8f0}',
     '#rag-widget-input{flex:1;border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;outline:none}',
     '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 14px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:filter 150ms ease,transform 150ms ease}',
@@ -160,12 +161,34 @@
     }
   }
 
+  // Commands in backticks render as styled <code> pills so they stand
+  // out from their description. Built with text nodes + elements only
+  // (no innerHTML on message content), so streamed or saved text can
+  // never inject markup. Unmatched backticks stay literal text.
+  function renderRichText(el, text) {
+    el.textContent = '';
+    var parts = String(text || '').split(/(`[^`]*`)/g);
+    parts.forEach(function (part) {
+      if (part.length >= 2 && part.charAt(0) === '`' && part.charAt(part.length - 1) === '`') {
+        var c = document.createElement('code');
+        c.textContent = part.slice(1, -1);
+        el.appendChild(c);
+      } else if (part) {
+        el.appendChild(document.createTextNode(part));
+      }
+    });
+  }
+
   function render() {
     body.innerHTML = '';
     messages.forEach(function (m) {
       var d = document.createElement('div');
       d.className = 'rag-msg ' + m.role;
-      d.textContent = m.content;
+      // Assistant messages get backtick -> <code> pills; user messages
+      // stay plain text. During streaming, tokens still append as raw
+      // text and this re-render on stream end applies the pills.
+      if (m.role === 'assistant') renderRichText(d, m.content);
+      else d.textContent = m.content;
       if (m.role === 'user') d.style.background = config.color;
       body.appendChild(d);
     });
@@ -431,4 +454,5 @@
     sendText(text);
   });
 })();
+
 

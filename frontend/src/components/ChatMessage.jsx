@@ -42,8 +42,8 @@ const markdownComponents = {
   h2: ({ children }) => <h3 className="text-base font-semibold text-slate-900 mb-2 mt-1">{children}</h3>,
   h3: ({ children }) => <h3 className="text-sm font-semibold text-slate-900 mb-2 mt-1">{children}</h3>,
   a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer" className="text-teal-700 underline underline-offset-2">{children}</a>,
-  code: ({ children }) => <code className="bg-slate-100 rounded px-1 py-0.5 text-[13px]">{children}</code>,
-  pre: ({ children }) => <pre className="bg-slate-100 rounded-xl p-3 text-[13px] overflow-x-auto mb-3 last:mb-0">{children}</pre>,
+  code: ({ children }) => <code className="font-mono bg-teal-50 text-teal-800 border border-teal-200 rounded-md px-1.5 py-0.5 text-[13px]">{children}</code>,
+  pre: ({ children }) => <pre className="bg-slate-900 text-slate-100 rounded-xl p-3 text-[13px] overflow-x-auto mb-3 last:mb-0 [&_code]:bg-transparent [&_code]:border-0 [&_code]:p-0 [&_code]:text-inherit">{children}</pre>,
   blockquote: ({ children }) => <blockquote className="border-l-2 border-teal-600 pl-3 mb-3 last:mb-0 text-slate-600">{children}</blockquote>,
   hr: () => <hr className="border-slate-200 my-3" />,
 };
@@ -118,4 +118,5 @@ export default function ChatMessage({ message }) {
     </div>
   );
 }
+
 
