@@ -82,6 +82,7 @@
     '.rag-msg.user{align-self:flex-end;background:#0F766E;color:#fff}',
     '.rag-msg.assistant{align-self:flex-start;background:#f1f5f9;color:#1e293b}',
     '.rag-msg code{font-family:ui-monospace,Menlo,Consolas,monospace;background:#1e293b;color:#f8fafc;border-radius:6px;padding:1px 6px;font-size:12.5px}',
+    '.rag-msg a{color:#0f766e;text-decoration:underline;word-break:break-all}',
     '#rag-widget-form{display:flex;gap:8px;padding:10px;border-top:1px solid #e2e8f0}',
     '#rag-widget-input{flex:1;border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:14px;outline:none}',
     '#rag-widget-send{background:#0F766E;color:#fff;border:none;border-radius:10px;padding:0 14px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:filter 150ms ease,transform 150ms ease}',
@@ -162,9 +163,37 @@
   }
 
   // Commands in backticks render as styled <code> pills so they stand
-  // out from their description. Built with text nodes + elements only
-  // (no innerHTML on message content), so streamed or saved text can
-  // never inject markup. Unmatched backticks stay literal text.
+  // out from their description, and bare URLs render as real clickable
+  // links. Built with text nodes + elements only (no innerHTML on
+  // message content), so streamed or saved text can never inject markup.
+  // Unmatched backticks stay literal text. Trailing sentence punctuation
+  // (.,;:!?) is kept outside the link.
+  var URL_RE = /((?:https?:\/\/|www\.)[^\s<>()\[\]{}"']+)/g;
+  function appendTextWithLinks(el, text) {
+    var parts = String(text).split(URL_RE);
+    parts.forEach(function (part) {
+      if (!part) return;
+      if (part.indexOf('http://') === 0 || part.indexOf('https://') === 0 || part.indexOf('www.') === 0) {
+        var url = part;
+        var trailing = '';
+        while (url.length && '.,;:!?'.indexOf(url.charAt(url.length - 1)) !== -1) {
+          trailing = url.charAt(url.length - 1) + trailing;
+          url = url.slice(0, -1);
+        }
+        if (url) {
+          var a = document.createElement('a');
+          a.textContent = url;
+          a.href = url.indexOf('www.') === 0 ? 'https://' + url : url;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          el.appendChild(a);
+        }
+        if (trailing) el.appendChild(document.createTextNode(trailing));
+      } else {
+        el.appendChild(document.createTextNode(part));
+      }
+    });
+  }
   function renderRichText(el, text) {
     el.textContent = '';
     var parts = String(text || '').split(/(`[^`]*`)/g);
@@ -174,7 +203,7 @@
         c.textContent = part.slice(1, -1);
         el.appendChild(c);
       } else if (part) {
-        el.appendChild(document.createTextNode(part));
+        appendTextWithLinks(el, part);
       }
     });
   }
@@ -454,5 +483,6 @@
     sendText(text);
   });
 })();
+
 
 

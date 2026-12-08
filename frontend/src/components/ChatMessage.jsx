@@ -31,6 +31,31 @@ function normalizeListText(text) {
   return out.join('\n');
 }
 
+// Bare URLs are not auto-linked by react-markdown (remark-gfm is not a
+// dependency), so turn them into markdown links before rendering. Code
+// spans, fenced code blocks and existing markdown links are left alone,
+// so a URL inside backticks stays a code pill and an existing
+// [text](url) link is not double-wrapped. Trailing sentence punctuation
+// (.,;:!?) is kept outside the link.
+const LINKABLE_RE = /(```[\s\S]*?```|`[^`]*`|\[[^\]]*\]\([^)]*\))/g;
+const BARE_URL_RE = /((?:https?:\/\/|www\.)[^\s<>()\[\]{}"']+)/g;
+function linkifyUrls(text) {
+  if (!text) return '';
+  return String(text).split(LINKABLE_RE).map((seg) => {
+    if (!seg || seg.startsWith('`') || seg.startsWith('[')) return seg;
+    return seg.replace(BARE_URL_RE, (url) => {
+      let trailing = '';
+      while (url.length && '.,;:!?'.includes(url[url.length - 1])) {
+        trailing = url[url.length - 1] + trailing;
+        url = url.slice(0, -1);
+      }
+      if (!url) return trailing;
+      const href = url.startsWith('www.') ? `https://${url}` : url;
+      return `[${url}](${href})${trailing}`;
+    });
+  }).join('');
+}
+
 const markdownComponents = {
   p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
   ul: ({ children }) => <ul className="list-disc pl-5 mb-3 space-y-1.5 last:mb-0">{children}</ul>,
@@ -88,7 +113,7 @@ export default function ChatMessage({ message }) {
               </div>
             ) : (
               <div className="font-normal break-words [&>*:first-child]:mt-0">
-                <ReactMarkdown components={markdownComponents}>{normalizeListText(message.content || '')}</ReactMarkdown>
+                <ReactMarkdown components={markdownComponents}>{linkifyUrls(normalizeListText(message.content || ''))}</ReactMarkdown>
               </div>
             )}
 

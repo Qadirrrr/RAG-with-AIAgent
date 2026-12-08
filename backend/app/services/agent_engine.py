@@ -286,8 +286,9 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         "3. NEVER use pre-trained world knowledge, general facts, or assumptions outside the Facts.\n"
         "4. Include exact names, numbers, dates, and details from the Facts.\n"
         "5. Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.\n"
-        "6. Format cleanly with short paragraphs or bullet points.\n"
-        "7. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description."
+        "6. Format cleanly with short paragraphs or bullet points. Keep the answer as short as the question allows: a simple 'what is X' question gets a short 2-4 line definition. Answer ONLY what was asked; do NOT volunteer extra facts (repository names, server IPs, the full tech stack, related features) unless the question asks for them — completeness means covering what was asked fully, not listing everything in the Facts. A question that asks for a list or commands still gets the full list.\n"
+        "7. When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.\n"
+        "8. When the answer includes a URL or link, write it as a markdown link [text](url) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable."
     )
 
     graph = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
