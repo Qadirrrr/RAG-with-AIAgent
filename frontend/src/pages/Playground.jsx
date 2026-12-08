@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { Bot, Plus, MessageSquare, Files, Trash2, ChevronRight } from 'lucide-react';
+import { useParams } from 'react-router-dom';
+import { Bot, Plus, MessageSquare, Trash2, ChevronRight } from 'lucide-react';
 import apiService, { apiError } from '../services/api';
 import { useWorkspace } from '../context/WorkspaceContext';
 import ChatMessage from '../components/ChatMessage';
 import ChatInput from '../components/ChatInput';
 import { Spinner, ErrorBox, EmptyState, Modal, btnSecondary } from '../components/ui';
 
-export default function Playground() {
+export default function Playground({ onPlaygroundHeader }) {
   const { agentId } = useParams();
   const { selectedId } = useWorkspace();
 
@@ -107,6 +107,9 @@ export default function Playground() {
       const agentData = await apiService.getAgent(selectedId, agentId);
       const a = agentData.agent || agentData;
       setAgent(a);
+      // Report the chatbot's name to the top bar (Navbar shows it there
+      // with the Knowledge button).
+      onPlaygroundHeader?.({ name: a?.name || '', agentId });
       loadConversations();
       // Reopen the conversation this agent had open; greeting only when
       // there is genuinely no conversation to reopen.
@@ -124,9 +127,12 @@ export default function Playground() {
     } finally {
       setLoading(false);
     }
-  }, [selectedId, agentId, openConversation, loadConversations]);
+  }, [selectedId, agentId, openConversation, loadConversations, onPlaygroundHeader]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Clear the top-bar agent header when leaving the Playground.
+  useEffect(() => () => { onPlaygroundHeader?.(null); }, [onPlaygroundHeader]);
 
   // Reset when agent changes
   useEffect(() => {
@@ -232,33 +238,14 @@ export default function Playground() {
   return (
     <div className="flex flex-col gap-4 h-full">
 
-      {/* ── Header ── */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center">
-            <Bot className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-xl font-extrabold text-slate-900">
-              {agent?.name || 'Agent Playground'}
-            </h2>
-          </div>
-        </div>
-
-        <div className="flex gap-2">
-          <Link
-            to={`/agents/${agentId}/knowledge`}
-            className="inline-flex items-center gap-2 bg-white border border-slate-200 text-slate-700 font-semibold px-3.5 py-2 rounded-xl text-sm hover:bg-slate-50 transition-colors"
-          >
-            <Files className="w-4 h-4" /> Knowledge
-          </Link>
-          <button
-            onClick={startNew}
-            className="inline-flex items-center gap-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold px-3.5 py-2 rounded-xl text-sm transition-colors"
-          >
-            <Plus className="w-4 h-4" /> New conversation
-          </button>
-        </div>
+      {/* ── Actions row: the chatbot name + Knowledge live in the top bar ── */}
+      <div className="flex justify-end">
+        <button
+          onClick={startNew}
+          className="inline-flex items-center gap-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold px-3.5 py-2 rounded-xl text-sm transition-colors"
+        >
+          <Plus className="w-4 h-4" /> New conversation
+        </button>
       </div>
 
       <ErrorBox message={error} onRetry={load} />
@@ -332,10 +319,10 @@ export default function Playground() {
         </div>
 
         {/* ── Chat panel ── */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-13rem)] min-h-[420px] lg:h-[calc(100vh-10.5rem)] lg:min-h-[480px]">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-9.5rem)] min-h-[420px] lg:h-[calc(100vh-9rem)] lg:min-h-[500px]">
 
           {/* Chat header strip */}
-          <div className="px-5 py-3 border-b border-slate-100 flex items-center gap-2 bg-slate-50/60">
+          <div className="px-4 py-2.5 border-b border-slate-100 flex items-center gap-2 bg-slate-50/60">
             <MessageSquare className="w-4 h-4 text-teal-600" />
             <span className="text-sm font-semibold text-slate-700">
               {isNewChat ? 'New conversation' : (agent?.name || 'Chat')}
@@ -348,7 +335,7 @@ export default function Playground() {
           </div>
 
           {/* Messages */}
-          <div className={`flex-1 overflow-y-auto p-4 sm:p-6 ${showCenteredGreeting ? 'flex flex-col justify-center' : 'space-y-4'}`}>
+          <div className={`flex-1 overflow-y-auto p-4 sm:p-5 ${showCenteredGreeting ? 'flex flex-col justify-center' : 'space-y-4'}`}>
             {showCenteredGreeting ? (
               <div className="max-w-lg w-full mx-auto space-y-3">
                 {messages.map((m, i) => (
@@ -411,3 +398,4 @@ export default function Playground() {
     </div>
   );
 }
+
