@@ -15,6 +15,7 @@ from app.services.language import (
     detect_user_language,
     fallback_message,
     gloss_query_for_retrieval,
+    normalize_roman_urdu_text,
     question_with_english_gloss,
     refusal_for_language,
     roman_urdu_translation_messages,
@@ -564,7 +565,7 @@ def _chunk_text(chunk) -> str:
     return str(content) if content else ""
 
 
-async def _stream_cleaned(llm, messages):
+async def _stream_cleaned(llm, messages, roman_urdu: bool = False):
     """Yield cleaned answer tokens from llm.astream(messages).
 
     Same cleaner as the non-streaming path (clean_answer_text), applied
@@ -583,7 +584,8 @@ async def _stream_cleaned(llm, messages):
                 released = True
             else:
                 continue
-        cleaned = clean_answer_text(raw)
+        cleaned = clean_answer_text(
+            normalize_roman_urdu_text(raw) if roman_urdu else raw)
         safe_end = len(cleaned)
         m = _INCOMPLETE_SOURCE_RE.search(cleaned)
         if m:
@@ -592,7 +594,8 @@ async def _stream_cleaned(llm, messages):
             yield cleaned[len(emitted):safe_end]
             emitted = cleaned[:safe_end]
     # Flush the remainder through the cleaner.
-    cleaned = clean_answer_text(raw)
+    cleaned = clean_answer_text(
+        normalize_roman_urdu_text(raw) if roman_urdu else raw)
     cleaned = _INCOMPLETE_SOURCE_RE.sub("", cleaned)
     if cleaned.startswith(emitted):
         tail = cleaned[len(emitted):]
@@ -610,7 +613,8 @@ async def _translate_draft_to_roman_urdu(llm, english_text: str) -> str:
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
     ])
-    translated = clean_answer_text(_extract_llm_text(result).strip())
+    translated = clean_answer_text(normalize_roman_urdu_text(
+        _extract_llm_text(result).strip()))
     return translated or ROMAN_URDU_REFUSAL
 
 
@@ -625,7 +629,7 @@ async def _stream_roman_urdu_translation(llm, english_text: str):
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
     ]
-    async for token in _stream_cleaned(llm, messages):
+    async for token in _stream_cleaned(llm, messages, roman_urdu=True):
         yield token
 
 

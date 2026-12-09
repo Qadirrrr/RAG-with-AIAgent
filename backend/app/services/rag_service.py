@@ -15,6 +15,7 @@ from app.services.language import (
     detect_user_language,
     fallback_message,
     gloss_query_for_retrieval,
+    normalize_roman_urdu_text,
     question_with_english_gloss,
     refusal_for_language,
     roman_urdu_translation_messages,
@@ -159,7 +160,8 @@ class RAGService:
                 if isinstance(translation.content, str)
                 else str(translation.content)
             )
-            return _clean(translated.strip()) or refusal_for_language(
+            return _clean(normalize_roman_urdu_text(
+                translated.strip())) or refusal_for_language(
                 user_language)
         except Exception as e:
             err = str(e)

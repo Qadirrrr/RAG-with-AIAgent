@@ -321,3 +321,23 @@ def test_qwen_14b_allowlist_and_fallback():
     finally:
         settings.OLLAMA_MODEL = original_model
         rag_agent._get_pulled_model_names = original_pulled
+
+
+def test_roman_urdu_translation_repairs_urdu_script_leaks():
+    leaked = "ONU k\u06d2 li\u06d2 `display ont info` command hai."
+    fake = FakeLLM("unused", [leaked])
+    assert asyncio.run(rag_agent._translate_draft_to_roman_urdu(
+        fake, "The command for ONU is `display ont info`.")) == (
+            "ONU ke liye `display ont info` command hai.")
+
+    streaming_fake = FakeLLM("unused", [
+        "ONU k", "\u06d2 li", "\u06d2 `display ont info` command hai."])
+
+    async def collect():
+        return [token async for token in
+                rag_agent._stream_roman_urdu_translation(
+                    streaming_fake,
+                    "The command for ONU is `display ont info`.")]
+
+    assert "".join(asyncio.run(collect())) == (
+        "ONU ke liye `display ont info` command hai.")

@@ -230,6 +230,7 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
         ENGLISH_REFUSAL,
         build_answer_system_prompt,
         detect_user_language,
+        normalize_roman_urdu_text,
         question_with_english_gloss,
         refusal_for_language,
         roman_urdu_translation_messages,
@@ -327,8 +328,8 @@ async def run_agent_answer(llm, question: str, history: Optional[List[Dict[str, 
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt),
             ])
-            translated = clean_meta_prefix(
-                _extract_text(translation.content).strip())
+            translated = clean_meta_prefix(normalize_roman_urdu_text(
+                _extract_text(translation.content).strip()))
             output_text = translated or refusal_for_language(user_language)
 
     return ChatResponse(

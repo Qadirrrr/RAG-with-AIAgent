@@ -113,7 +113,9 @@ ROMAN_URDU_TRANSLATION_PROMPT = (
     "and bare URLs exactly, and never put a URL inside backticks.\n"
     "4. Write complete, proper Roman Urdu sentences in natural word "
     "order and correct sequence. Use professional spellings such as "
-    "'hai', 'hain', 'mein', 'aap', 'kya', 'kaise', and 'chahiye'.\n"
+    "'hai', 'hain', 'mein', 'aap', 'kya', 'kaise', 'ke liye', and "
+    "'chahiye'. Use Latin letters only; never mix in Urdu or Arabic "
+    "script characters.\n"
     "5. Use 'hai' or 'hain' for present facts. For completed work, use "
     "forms such as 'kiya hai', 'banaya hai', or 'istemal kiya gaya "
     "hai'. Never end a sentence with 'hota hai' or 'hoti hai' unless "
@@ -124,6 +126,37 @@ ROMAN_URDU_TRANSLATION_PROMPT = (
     "7. Never mention documents, files, sources, translation, or that "
     "you are translating anything. Start directly with the answer."
 )
+
+
+_ROMAN_URDU_SCRIPT_LEAKS = str.maketrans({
+    "\u06d2": "e",   # bari ye, as in k + bari ye for "ke"
+    "\u06cc": "i",   # choti ye
+    "\u06be": "h",   # do chashmi he
+    "\u06c1": "h",   # gol he
+    "\u0679": "t",   # teh
+    "\u0688": "d",   # dal
+    "\u0691": "r",   # reh
+    "\u06ba": "n",   # noon ghunna
+    "\u0640": "",    # tatweel
+    "\u200c": "",    # zero-width non-joiner
+    "\u200d": "",    # zero-width joiner
+})
+
+
+def normalize_roman_urdu_text(text: str) -> str:
+    """Repair Urdu-script characters leaked into Roman Urdu output.
+
+    The model occasionally writes a Roman stem with an Urdu suffix,
+    for example "k" + bari ye and "li" + bari ye instead of
+    "ke liye". Normalising the finished translation keeps the final
+    answer in Latin letters without changing commands or URLs.
+    """
+    if not text:
+        return text
+    normalized = re.sub(r"([A-Za-z])i\u06d2", r"\1iye", text)
+    normalized = normalized.translate(_ROMAN_URDU_SCRIPT_LEAKS)
+    normalized = re.sub(r"[\u064b-\u065f\u0670]", "", normalized)
+    return normalized
 
 
 def roman_urdu_translation_messages(english_answer: str):

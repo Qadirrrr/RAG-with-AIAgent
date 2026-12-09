@@ -14,6 +14,7 @@ from app.services.language import (  # noqa: E402
     detect_user_language,
     fallback_message,
     gloss_query_for_retrieval,
+    normalize_roman_urdu_text,
     question_with_english_gloss,
     refusal_for_language,
     roman_urdu_translation_messages,
@@ -158,7 +159,19 @@ def test_translation_prompt_preserves_facts_and_format():
     assert "backticked commands" in system_prompt
     assert "markdown links [text](url)" in system_prompt
     assert "complete, proper Roman Urdu sentences" in system_prompt
+    assert "Use Latin letters only" in system_prompt
+    assert "never mix in Urdu or Arabic script" in system_prompt
     assert "Never end a sentence with 'hota hai'" in system_prompt
     assert "raw header, contact line, fragment" in system_prompt
     assert "Never mention documents" in system_prompt
     assert user_prompt.startswith("English answer:\n1. Run")
+
+
+def test_normalizes_urdu_script_leaks_in_roman_urdu():
+    leaked = (
+        "ONU kam karnay k\u06d2 li\u06d2 `display ont info` "
+        "command hai."
+    )
+    assert normalize_roman_urdu_text(leaked) == (
+        "ONU kam karnay ke liye `display ont info` command hai."
+    )
