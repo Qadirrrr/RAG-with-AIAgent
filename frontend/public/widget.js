@@ -78,12 +78,12 @@
     '#rag-widget-panel.open{visibility:visible;opacity:1;transform:translateY(0);transition:opacity 200ms ease,transform 200ms ease}',
     '#rag-widget-head{background:#0F766E;color:#fff;padding:14px 16px;font-weight:600;font-size:14px}',
     '#rag-widget-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}',
-    '.rag-msg{max-width:85%;padding:10px 13px;border-radius:12px;font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}',
+    '.rag-msg{max-width:85%;padding:10px 13px;border-radius:12px;font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word;text-align:left}',
     '.rag-msg p{margin:0 0 8px;white-space:pre-wrap}',
     '.rag-msg p:last-child{margin-bottom:0}',
-    '.rag-msg ul,.rag-msg ol{margin:0 0 8px;padding-left:22px;list-style-position:outside}',
+    '.rag-msg ul,.rag-msg ol{margin:6px 0 8px;padding-left:20px;list-style-position:outside;text-align:left}',
     '.rag-msg ul:last-child,.rag-msg ol:last-child{margin-bottom:0}',
-    '.rag-msg li{margin:0 0 6px;padding-left:2px;line-height:1.6}',
+    '.rag-msg li{margin:0 0 5px;padding-left:2px;line-height:1.6;text-align:left}',
     '.rag-msg li:last-child{margin-bottom:0}',
     '.rag-msg.user{align-self:flex-end;background:#0F766E;color:#fff}',
     '.rag-msg.assistant{align-self:flex-start;background:#f1f5f9;color:#1e293b}',
@@ -218,7 +218,9 @@
   // Other lines become paragraphs. Safe DOM nodes only, no innerHTML.
   function renderRichText(el, text) {
     el.textContent = '';
-    var lines = String(text || '').split('\n');
+    var normalized = String(text || '').replace(
+      /\s+(\d+[.)]\s+)/g, '\n$1');
+    var lines = normalized.split('\n');
     var list = null;      // current <ul>/<ol> being filled
     var listType = null;  // 'ul' | 'ol'
     var lastItem = null;

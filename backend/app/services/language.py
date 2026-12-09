@@ -84,11 +84,15 @@ ANSWER_STYLE_RULE = (
     "asked; a simple question normally needs 1 to 3 short sentences. "
     "No preamble, no repeating the question, no background, no extra "
     "facts, no hedging, and no roundabout explanation. Do not add "
-    "related details that were not asked for. Use a list, steps, or "
-    "commands only when the user asks for them or the requested "
-    "answer genuinely needs them; then keep each item to one short "
-    "line, with no introduction or closing line unless it is needed "
-    "to answer. Stop as soon as the question is answered. This "
+    "related details that were not asked for. When the answer has "
+    "two or more commands, items, options, or separate facts, use "
+    "clear points so it is easy to understand: one short intro line "
+    "if needed, then each point on its own line. Use numbered points "
+    "for steps or order, and '- ' bullet points for other items. "
+    "Keep each point to one short idea or one command; never join "
+    "several points in one paragraph or sentence. A single fact "
+    "stays in one short paragraph. Stop as soon as the question is "
+    "answered. This "
     "style rule overrides any longer style in the conversation "
     "history or agent instructions."
 )
@@ -106,7 +110,10 @@ ROMAN_URDU_TRANSLATION_PROMPT = (
     "2. Preserve the paragraph and list structure exactly: keep "
     "numbered steps numbered in the same order, keep '- ' bullet "
     "points, keep each item short, and keep line breaks where they "
-    "separate points. Do not add an introduction or closing line.\n"
+    "separate points. If the English answer has two or more "
+    "commands, items, options, or separate facts in one paragraph, "
+    "put each one on its own bullet point. Do not add an "
+    "introduction or closing line.\n"
     "3. Keep technical and product names exactly as written. Preserve "
     "backticked commands, code, file paths, and technical identifiers "
     "exactly inside backticks. Preserve markdown links [text](url) "
@@ -339,7 +346,7 @@ def build_answer_system_prompt(agent_name: str, instructions: str = "",
         "Include exact names, dates, numbers, skills, and details directly as stated in the Facts.",
         "Answer directly and professionally as if you know the facts. NEVER mention documents, files, sources, or that you are reading or looking at anything, and NEVER use phrases like 'According to the document', 'According to the given document', 'Based on the provided documents', 'Based on the documents', 'As per the document', 'The document says', 'The document states', 'From your documents', 'In the uploaded documents', 'As mentioned in the document', 'Based on', 'According to', 'From the provided knowledge' or 'In the document'. Start directly with the answer.",
         ANSWER_STYLE_RULE,
-        "When a list or steps are needed under the answer style rule, put each point on its own line. For steps, number them (1. 2. 3.); for other points, start each line with '- '. Never join points with '•' on one line and never write a list as one running sentence.",
+        "FORMAT FOR READABILITY: If there are two or more commands, items, options, or separate facts, write one short intro line if needed, then put each point on its own line. For steps or order, number them (1. 2. 3.); for other points, start each line with '- '. Keep one idea or one command per point. Never join points with '•', commas, or 'and' in one running sentence. A single fact stays in one short paragraph.",
         "When the answer includes a command, CLI instruction, file path, or technical identifier, wrap it in backticks (for example `display ont autofind all`) and write the plain-language description after it as normal text, so the command stands out from its description. NEVER put a URL or link inside backticks.",
         "When the answer includes a URL or link, write it as a markdown link [text](url) (for example [PushMsgs dashboard](https://pushmsgs.duckdns.org)) or as a bare URL, NEVER inside backticks, so it stays clickable and copyable.",
         "Use simple, easy words and short sentences. For steps, use a NUMBERED list (1. 2. 3.) with ONE short line per step. Keep the whole answer easy to read at a glance.",

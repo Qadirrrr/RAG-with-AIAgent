@@ -138,7 +138,11 @@ def test_prompts_require_grounded_complete_sentences():
             assert "No preamble, no repeating the question" in prompt
             assert "no background, no extra facts" in prompt
             assert "no roundabout explanation" in prompt
-            assert "only when the user asks for them" in prompt
+            assert "two or more commands, items, options" in prompt
+            assert "each point on its own line" in prompt
+            assert "one short idea or one command" in prompt
+            assert "single fact" in prompt
+            assert "clear points so it is easy to understand" in prompt
             assert "Stop as soon as the question is answered" in prompt
             assert "complete, proper sentences" in prompt
             assert "NEVER copy raw lines or fragments" in prompt
@@ -158,6 +162,7 @@ def test_translation_prompt_preserves_facts_and_format():
     assert "do not expand the answer" in system_prompt
     assert "Do not add an introduction or closing line" in system_prompt
     assert "numbered steps" in system_prompt
+    assert "put each one on its own bullet point" in system_prompt
     assert "backticked commands" in system_prompt
     assert "markdown links [text](url)" in system_prompt
     assert "complete, proper Roman Urdu sentences" in system_prompt

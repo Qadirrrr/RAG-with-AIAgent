@@ -10,7 +10,13 @@ function normalizeListText(text) {
   if (!text) return '';
   const out = [];
   for (const rawLine of String(text).split('\n')) {
-    const line = rawLine;
+    let line = rawLine;
+    // Split inline numbered points: "1. First 2. Second 3. Third".
+    if ((line.match(/(?:^|\s)\d+[.)]\s+/g) || []).length >= 2) {
+      line.split(/(?=\s\d+[.)]\s+)/).map((p) => p.trim()).filter(Boolean)
+        .forEach((part) => out.push(part));
+      continue;
+    }
     const bulletCount = (line.match(/•/g) || []).length;
     if (bulletCount >= 2) {
       const parts = line.split('•').map((p) => p.trim()).filter(Boolean);
@@ -28,7 +34,9 @@ function normalizeListText(text) {
     }
     out.push(line);
   }
-  return out.join('\n');
+  // A blank line before a list keeps heading and points aligned as
+  // separate blocks in markdown.
+  return out.join('\n').replace(/([^\n])\n((?:[-*]|\d+[.)])\s+)/g, '$1\n\n$2');
 }
 
 // Bare URLs are not auto-linked by react-markdown (remark-gfm is not a
@@ -57,17 +65,17 @@ function linkifyUrls(text) {
 }
 
 const markdownComponents = {
-  p: ({ children }) => <p className="mb-3 last:mb-0 leading-[1.7]">{children}</p>,
-  ul: ({ children }) => <ul className="list-disc list-outside pl-6 mb-3 space-y-2 last:mb-0">{children}</ul>,
-  ol: ({ children }) => <ol className="list-decimal list-outside pl-6 mb-3 space-y-2 last:mb-0">{children}</ol>,
-  li: ({ children }) => <li className="pl-1 leading-[1.7] marker:text-slate-500">{children}</li>,
+  p: ({ children }) => <p className="mb-2.5 last:mb-0 leading-[1.65] text-left">{children}</p>,
+  ul: ({ children }) => <ul className="list-disc list-outside pl-5 my-2.5 space-y-1.5 last:mb-0 text-left">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal list-outside pl-5 my-2.5 space-y-1.5 last:mb-0 text-left">{children}</ol>,
+  li: ({ children }) => <li className="pl-1 leading-[1.65] marker:text-slate-500">{children}</li>,
   strong: ({ children }) => <strong className="font-semibold text-slate-900">{children}</strong>,
   em: ({ children }) => <em className="not-italic">{children}</em>,
   h1: ({ children }) => <h3 className="text-base font-semibold text-slate-900 mb-2 mt-1">{children}</h3>,
   h2: ({ children }) => <h3 className="text-base font-semibold text-slate-900 mb-2 mt-1">{children}</h3>,
   h3: ({ children }) => <h3 className="text-sm font-semibold text-slate-900 mb-2 mt-1">{children}</h3>,
   a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer" className="text-teal-700 underline underline-offset-2">{children}</a>,
-  code: ({ children }) => <code className="font-mono bg-teal-50 text-teal-800 border border-teal-200 rounded-md px-1.5 py-0.5 text-[13px]">{children}</code>,
+  code: ({ children }) => <code className="font-mono bg-teal-50 text-teal-800 border border-teal-200 rounded-md px-1.5 py-0.5 text-[13px] break-all">{children}</code>,
   pre: ({ children }) => <pre className="bg-slate-900 text-slate-100 rounded-xl p-3 text-[13px] overflow-x-auto mb-3 last:mb-0 [&_code]:bg-transparent [&_code]:border-0 [&_code]:p-0 [&_code]:text-inherit">{children}</pre>,
   blockquote: ({ children }) => <blockquote className="border-l-2 border-teal-600 pl-3 mb-3 last:mb-0 text-slate-600">{children}</blockquote>,
   hr: () => <hr className="border-slate-200 my-3" />,
