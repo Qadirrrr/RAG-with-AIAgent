@@ -79,11 +79,11 @@
     '#rag-widget-head{background:#0F766E;color:#fff;padding:14px 16px;font-weight:600;font-size:14px}',
     '#rag-widget-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}',
     '.rag-msg{max-width:85%;padding:10px 13px;border-radius:12px;font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word;text-align:left}',
-    '.rag-msg p{margin:0 0 8px;white-space:pre-wrap}',
+    '.rag-msg p{margin:0 0 8px;padding:0;white-space:pre-wrap;text-align:left}',
     '.rag-msg p:last-child{margin-bottom:0}',
-    '.rag-msg ul,.rag-msg ol{margin:6px 0 8px;padding-left:20px;list-style-position:outside;text-align:left}',
+    '.rag-msg ul,.rag-msg ol{margin:4px 0 8px;padding:0 0 0 18px;list-style-position:outside;text-align:left}',
     '.rag-msg ul:last-child,.rag-msg ol:last-child{margin-bottom:0}',
-    '.rag-msg li{margin:0 0 5px;padding-left:2px;line-height:1.6;text-align:left}',
+    '.rag-msg li{margin:0 0 5px;padding:0;line-height:1.55;text-align:left}',
     '.rag-msg li:last-child{margin-bottom:0}',
     '.rag-msg.user{align-self:flex-end;background:#0F766E;color:#fff}',
     '.rag-msg.assistant{align-self:flex-start;background:#f1f5f9;color:#1e293b}',
@@ -216,10 +216,37 @@
   // consecutive "1. " lines a real <ol>, so wrapped lines hang under the
   // item text (not under the bullet/number) with spacing between items.
   // Other lines become paragraphs. Safe DOM nodes only, no innerHTML.
+  function normalizeAnswerPoints(text) {
+    var value = String(text || '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/\s+([\u2022]\s+)/g, '\n$1')
+      .replace(/\s+(\d+[.)]\s+)/g, '\n$1')
+      .trim();
+    if (/^\s*(?:[-*\u2022]|\d+[.)])\s+/m.test(value)) return value;
+
+    // Some model answers arrive as separate indented paragraphs instead
+    // of markdown points. Convert those blocks into real bullet points
+    // so the widget alignment is always clean and consistent.
+    var blocks = value.split(/\n\s*\n/).map(function (block) {
+      return block.split('\n').map(function (line) {
+        return line.trim();
+      }).filter(Boolean).join(' ');
+    }).filter(Boolean);
+    if (blocks.length < 3) return value;
+
+    var first = blocks[0];
+    var hasIntro = first.length <= 70 &&
+      (/:$/.test(first) || first.split(/\s+/).length <= 5);
+    var intro = hasIntro ? first : '';
+    var points = hasIntro ? blocks.slice(1) : blocks;
+    if (points.length < 2) return value;
+    return (intro ? intro + '\n' : '') + points.map(function (point) {
+      return '- ' + point;
+    }).join('\n');
+  }
   function renderRichText(el, text) {
     el.textContent = '';
-    var normalized = String(text || '').replace(
-      /\s+(\d+[.)]\s+)/g, '\n$1');
+    var normalized = normalizeAnswerPoints(text);
     var lines = normalized.split('\n');
     var list = null;      // current <ul>/<ol> being filled
     var listType = null;  // 'ul' | 'ol'
@@ -228,7 +255,7 @@
     function flushPara() {
       if (!para.length) return;
       var p = document.createElement('p');
-      appendRichInline(p, para.join('\n'));
+      appendRichInline(p, para.join(' '));
       el.appendChild(p);
       para = [];
     }
@@ -255,7 +282,7 @@
         appendRichInline(lastItem, ' ' + line.trim());
       } else {
         closeList();
-        para.push(line);
+        para.push(line.trim());
       }
     });
     flushPara();
