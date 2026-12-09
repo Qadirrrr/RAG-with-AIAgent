@@ -130,14 +130,18 @@ from app.services.rag_service import RAGService  # noqa: E402
 
 
 class FakeLLM:
-    def __init__(self, draft, translation_chunks=None):
+    def __init__(self, draft, translation_chunks=None,
+                 translation_outputs=None):
         self.draft = draft
         self.translation_chunks = translation_chunks or []
+        self.translation_outputs = list(translation_outputs or [])
         self.calls = []
 
     async def ainvoke(self, messages):
         self.calls.append(("ainvoke", messages))
         if "professional English to Roman Urdu translator" in messages[0].content:
+            if self.translation_outputs:
+                return _Message(self.translation_outputs.pop(0))
             return _Message("".join(self.translation_chunks))
         return _Message(self.draft)
 
@@ -224,7 +228,7 @@ def test_roman_urdu_streaming_streams_translation_after_draft():
 
     assert "".join(asyncio.run(collect())) == (
         "PushMsgs aik web push notification service hai.")
-    assert [call[0] for call in fake.calls] == ["ainvoke", "astream"]
+    assert [call[0] for call in fake.calls] == ["ainvoke", "ainvoke"]
     _assert_answer_style(fake.calls[0][1][0].content)
     assert "professional English to Roman Urdu translator" in (
         fake.calls[1][1][0].content)
@@ -341,3 +345,20 @@ def test_roman_urdu_translation_repairs_urdu_script_leaks():
 
     assert "".join(asyncio.run(collect())) == (
         "ONU ke liye `display ont info` command hai.")
+
+
+def test_full_urdu_script_translation_is_retried():
+    fake = FakeLLM(
+        "unused",
+        translation_outputs=[
+            "ONU \u06a9\u06cc \u0645\u0631\u0627\u0642\u0628\u062a "
+            "\u06a9\u06d2 commands:\n- `display ont info`",
+            "ONU ki monitoring ki commands:\n- `display ont info`",
+        ],
+    )
+    result = asyncio.run(rag_agent._translate_draft_to_roman_urdu(
+        fake, "ONU monitoring commands:\n- `display ont info`"))
+    assert result == "ONU ki monitoring ki commands:\n- `display ont info`"
+    assert len(fake.calls) == 2
+    assert "previous translation contained Urdu script" in (
+        fake.calls[1][1][0].content)

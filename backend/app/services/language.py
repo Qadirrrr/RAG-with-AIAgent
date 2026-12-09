@@ -114,8 +114,9 @@ ROMAN_URDU_TRANSLATION_PROMPT = (
     "4. Write complete, proper Roman Urdu sentences in natural word "
     "order and correct sequence. Use professional spellings such as "
     "'hai', 'hain', 'mein', 'aap', 'kya', 'kaise', 'ke liye', and "
-    "'chahiye'. Use Latin letters only; never mix in Urdu or Arabic "
-    "script characters.\n"
+    "'chahiye'. Use Latin letters only for every word, including "
+    "headings. Never write Urdu or Arabic script anywhere in the "
+    "answer.\n"
     "5. Use 'hai' or 'hain' for present facts. For completed work, use "
     "forms such as 'kiya hai', 'banaya hai', or 'istemal kiya gaya "
     "hai'. Never end a sentence with 'hota hai' or 'hoti hai' unless "
@@ -159,10 +160,41 @@ def normalize_roman_urdu_text(text: str) -> str:
     return normalized
 
 
-def roman_urdu_translation_messages(english_answer: str):
+_URDU_SCRIPT_RE = re.compile(
+    r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF"
+    r"\uFB50-\uFDFF\uFE70-\uFEFF]"
+)
+
+
+def contains_urdu_script(text: str) -> bool:
+    """True when text contains Urdu/Arabic-script characters."""
+    return bool(text and _URDU_SCRIPT_RE.search(text))
+
+
+def strip_urdu_script(text: str) -> str:
+    """Remove any remaining Urdu/Arabic script from Roman Urdu text."""
+    if not text:
+        return text
+    stripped = _URDU_SCRIPT_RE.sub("", text)
+    stripped = re.sub(r"[ \t]+([,.;:!?])", r"\1", stripped)
+    stripped = re.sub(r"[ \t]{2,}", " ", stripped)
+    stripped = re.sub(r"\n[ \t]+", "\n", stripped)
+    return stripped.strip()
+
+
+def roman_urdu_translation_messages(english_answer: str,
+                                    retry: bool = False):
     """System/user text for translating a finished English answer."""
+    system_prompt = ROMAN_URDU_TRANSLATION_PROMPT
+    if retry:
+        system_prompt += (
+            "\nCORRECTION: The previous translation contained Urdu "
+            "script. Rewrite the whole answer in Roman Urdu using "
+            "Latin letters only. Do not include even one Urdu or "
+            "Arabic-script character."
+        )
     return (
-        ROMAN_URDU_TRANSLATION_PROMPT,
+        system_prompt,
         f"English answer:\n{english_answer}",
     )
 
@@ -200,11 +232,6 @@ _ROMAN_URDU_WORDS = frozenset({
     # Collision-prone words stay excluded on purpose: "main", "the",
     # "do", "par", and "ha" (laughter false-positive risk).
 })
-_URDU_SCRIPT_RE = re.compile(
-    r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]"
-)
-
-
 def detect_user_language(text: str) -> str:
     """Return "ur" for Roman Urdu/Urdu script questions, else "en"."""
     if not text:

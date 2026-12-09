@@ -12,6 +12,7 @@ from app.services.language import (
     ROMAN_URDU_REFUSAL,
     basic_conversation_reply,
     build_answer_system_prompt,
+    contains_urdu_script,
     detect_user_language,
     fallback_message,
     gloss_query_for_retrieval,
@@ -19,6 +20,7 @@ from app.services.language import (
     question_with_english_gloss,
     refusal_for_language,
     roman_urdu_translation_messages,
+    strip_urdu_script,
 )
 from app.services.vector_store import vector_store_service
 from app.services.storage import storage_service
@@ -604,33 +606,38 @@ async def _stream_cleaned(llm, messages, roman_urdu: bool = False):
 
 
 async def _translate_draft_to_roman_urdu(llm, english_text: str) -> str:
-    """Translate a finished English draft; never return the draft."""
+    """Translate a finished English draft; never return the draft.
+
+    Roman Urdu must be Latin letters only. If the model writes Urdu
+    script anywhere, retry once with a correction prompt, then strip
+    any remaining script so it can never reach the user.
+    """
     if not english_text or english_text == ENGLISH_REFUSAL:
         return ROMAN_URDU_REFUSAL
-    system_prompt, user_prompt = roman_urdu_translation_messages(
-        english_text)
-    result = await llm.ainvoke([
-        SystemMessage(content=system_prompt),
-        HumanMessage(content=user_prompt),
-    ])
-    translated = clean_answer_text(normalize_roman_urdu_text(
-        _extract_llm_text(result).strip()))
+    translated = ""
+    for retry in (False, True):
+        system_prompt, user_prompt = roman_urdu_translation_messages(
+            english_text, retry=retry)
+        result = await llm.ainvoke([
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=user_prompt),
+        ])
+        translated = clean_answer_text(normalize_roman_urdu_text(
+            _extract_llm_text(result).strip()))
+        if translated and not contains_urdu_script(translated):
+            return translated
+    translated = strip_urdu_script(translated)
     return translated or ROMAN_URDU_REFUSAL
 
 
 async def _stream_roman_urdu_translation(llm, english_text: str):
-    """Stream only the Roman Urdu translation of an English draft."""
-    if not english_text or english_text == ENGLISH_REFUSAL:
-        yield ROMAN_URDU_REFUSAL
-        return
-    system_prompt, user_prompt = roman_urdu_translation_messages(
-        english_text)
-    messages = [
-        SystemMessage(content=system_prompt),
-        HumanMessage(content=user_prompt),
-    ]
-    async for token in _stream_cleaned(llm, messages, roman_urdu=True):
-        yield token
+    """Yield only validated Roman Urdu, never Urdu script.
+
+    The translation is buffered before anything is emitted so Urdu
+    script cannot flash on screen before validation and retry.
+    """
+    translated = await _translate_draft_to_roman_urdu(llm, english_text)
+    yield translated
 
 
 rag_agent_service = RAGAgentService()

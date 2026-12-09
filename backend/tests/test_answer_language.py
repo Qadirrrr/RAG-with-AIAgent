@@ -11,6 +11,7 @@ from app.services.language import (  # noqa: E402
     ROMAN_URDU_REFUSAL,
     basic_conversation_reply,
     build_answer_system_prompt,
+    contains_urdu_script,
     detect_user_language,
     fallback_message,
     gloss_query_for_retrieval,
@@ -18,6 +19,7 @@ from app.services.language import (  # noqa: E402
     question_with_english_gloss,
     refusal_for_language,
     roman_urdu_translation_messages,
+    strip_urdu_script,
 )
 
 
@@ -159,8 +161,12 @@ def test_translation_prompt_preserves_facts_and_format():
     assert "backticked commands" in system_prompt
     assert "markdown links [text](url)" in system_prompt
     assert "complete, proper Roman Urdu sentences" in system_prompt
-    assert "Use Latin letters only" in system_prompt
-    assert "never mix in Urdu or Arabic script" in system_prompt
+    assert "Use Latin letters only for every word" in system_prompt
+    assert "Never write Urdu or Arabic script anywhere" in system_prompt
+    retry_prompt, _ = roman_urdu_translation_messages(
+        "ONU commands:", retry=True)
+    assert "previous translation contained Urdu script" in retry_prompt
+    assert "Do not include even one Urdu" in retry_prompt
     assert "Never end a sentence with 'hota hai'" in system_prompt
     assert "raw header, contact line, fragment" in system_prompt
     assert "Never mention documents" in system_prompt
@@ -175,3 +181,10 @@ def test_normalizes_urdu_script_leaks_in_roman_urdu():
     assert normalize_roman_urdu_text(leaked) == (
         "ONU kam karnay ke liye `display ont info` command hai."
     )
+
+
+def test_urdu_script_detection_and_stripping():
+    leaked = "ONU \u06a9\u06cc commands: `display ont info`"
+    assert contains_urdu_script(leaked)
+    assert strip_urdu_script(leaked) == "ONU commands: `display ont info`"
+    assert not contains_urdu_script("ONU ki commands hain.")

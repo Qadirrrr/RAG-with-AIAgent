@@ -12,6 +12,7 @@ from app.services.language import (
     ENGLISH_REFUSAL,
     basic_conversation_reply,
     build_answer_system_prompt,
+    contains_urdu_script,
     detect_user_language,
     fallback_message,
     gloss_query_for_retrieval,
@@ -19,6 +20,7 @@ from app.services.language import (
     question_with_english_gloss,
     refusal_for_language,
     roman_urdu_translation_messages,
+    strip_urdu_script,
 )
 from app.services.vector_store import vector_store_service
 
@@ -150,18 +152,24 @@ class RAGService:
                 return draft
             if draft == ENGLISH_REFUSAL:
                 return refusal_for_language(user_language)
-            system_prompt, user_prompt = roman_urdu_translation_messages(draft)
-            translation = await llm.ainvoke([
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=user_prompt),
-            ])
-            translated = (
-                translation.content
-                if isinstance(translation.content, str)
-                else str(translation.content)
-            )
-            return _clean(normalize_roman_urdu_text(
-                translated.strip())) or refusal_for_language(
+            translated = ""
+            for retry in (False, True):
+                system_prompt, user_prompt = (
+                    roman_urdu_translation_messages(draft, retry=retry))
+                translation = await llm.ainvoke([
+                    SystemMessage(content=system_prompt),
+                    HumanMessage(content=user_prompt),
+                ])
+                raw_translated = (
+                    translation.content
+                    if isinstance(translation.content, str)
+                    else str(translation.content)
+                )
+                translated = _clean(normalize_roman_urdu_text(
+                    raw_translated.strip()))
+                if translated and not contains_urdu_script(translated):
+                    break
+            return strip_urdu_script(translated) or refusal_for_language(
                 user_language)
         except Exception as e:
             err = str(e)
