@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     CONTEXT_NEIGHBORS: int = 1
     CONTEXT_MAX_CHARS: int = 4500
 
+    # Repeated-question answer cache. A hit still runs retrieval first
+    # and includes the retrieved context in its key, so changed
+    # documents cannot return a stale answer.
+    ANSWER_CACHE_ENABLED: bool = True
+    ANSWER_CACHE_TTL_SECONDS: int = 86400
+    ANSWER_CACHE_MAX_ENTRIES: int = 500
+
     # Keyword fallback: when vector search finds fewer distinct chunks
     # than requested, chunks are also matched by keyword overlap.
     KEYWORD_FALLBACK: bool = True

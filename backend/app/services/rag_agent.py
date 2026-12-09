@@ -1,8 +1,10 @@
+import hashlib
 import logging
 import os
 import re
 import time
-from typing import List, Dict, Any, Optional, Set
+from collections import OrderedDict
+from typing import List, Dict, Any, Optional, Set, Tuple
 
 import httpx
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
@@ -112,6 +114,103 @@ def resolve_chat_model(model: Optional[str]) -> str:
     if _is_pulled(default, pulled):
         return default
     return requested
+
+
+# ---------------------------------------------------------------------------
+# Repeated-question answer cache
+#
+# Retrieval still runs before a cache lookup. The key contains the exact
+# retrieved context, agent, question, language, resolved model, agent
+# instructions/name, citation setting and recent history. Therefore a
+# document or chatbot change produces a different key instead of serving
+# a stale answer. Only successful grounded answers are stored; refusals
+# and provider/error fallbacks are never cached.
+# ---------------------------------------------------------------------------
+_answer_cache: "OrderedDict[str, Tuple[float, str, List[DocumentSource]]]" = OrderedDict()
+
+
+def _normalize_cache_question(question: str) -> str:
+    normalized = " ".join((question or "").casefold().split())
+    return normalized.strip(" \t\r\n?.!؟۔")
+
+
+def _answer_cache_key(*, agent_id: Optional[str], question: str,
+                      user_language: str, model: Optional[str],
+                      agent_name: str, instructions: str,
+                      show_citations: bool, context_text: str,
+                      history: Optional[List[Dict[str, str]]]) -> str:
+    recent_history = [
+        (str(msg.get("role") or ""), str(msg.get("content") or ""))
+        for msg in (history or [])[-6:]
+    ]
+    raw = repr((
+        str(agent_id or "global"),
+        _normalize_cache_question(question),
+        user_language,
+        resolve_chat_model(model),
+        agent_name,
+        instructions,
+        bool(show_citations),
+        context_text,
+        recent_history,
+    ))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _get_cached_answer(key: str) -> Optional[Tuple[str, List[DocumentSource]]]:
+    if not getattr(settings, "ANSWER_CACHE_ENABLED", True):
+        return None
+    entry = _answer_cache.get(key)
+    if entry is None:
+        return None
+    expires_at, response, sources = entry
+    if expires_at <= time.monotonic():
+        _answer_cache.pop(key, None)
+        return None
+    _answer_cache.move_to_end(key)
+    return response, list(sources)
+
+
+def _is_cacheable_answer(response: str) -> bool:
+    text = (response or "").strip()
+    if not text or text in {ENGLISH_REFUSAL, ROMAN_URDU_REFUSAL}:
+        return False
+    lowered = text.casefold()
+    blocked_prefixes = (
+        "error generating answer:",
+        "something went wrong",
+        "the self-hosted ollama service is not available",
+        "ai provider rate limit",
+        "the assistant is taking longer",
+        "ai model is waqt dastiyab nahi",
+        "ai service ki had poori",
+        "jawab mein zyada waqt",
+        "jawab banane mein masla",
+    )
+    return not lowered.startswith(blocked_prefixes)
+
+
+def _store_cached_answer(key: str, response: str,
+                         sources: Optional[List[DocumentSource]] = None) -> None:
+    if not getattr(settings, "ANSWER_CACHE_ENABLED", True):
+        return
+    if not _is_cacheable_answer(response):
+        return
+    ttl = max(1, int(getattr(settings, "ANSWER_CACHE_TTL_SECONDS", 86400)))
+    max_entries = max(1, int(getattr(settings, "ANSWER_CACHE_MAX_ENTRIES", 500)))
+    _answer_cache[key] = (
+        time.monotonic() + ttl,
+        response,
+        list(sources or []),
+    )
+    _answer_cache.move_to_end(key)
+    while len(_answer_cache) > max_entries:
+        _answer_cache.popitem(last=False)
+
+
+def clear_answer_cache() -> None:
+    """Clear cached answers (used by tests and future admin actions)."""
+    _answer_cache.clear()
 
 
 _META_PREFIX_RE = re.compile(
@@ -344,6 +443,19 @@ class RAGAgentService:
             )
 
         context_text = "\n\n".join(context_parts)
+        cache_key = _answer_cache_key(
+            agent_id=agent_id, question=question,
+            user_language=user_language, model=model,
+            agent_name=agent_name, instructions=instructions,
+            show_citations=show_citations, context_text=context_text,
+            history=history)
+        cached = _get_cached_answer(cache_key)
+        if cached is not None:
+            cached_response, cached_sources = cached
+            return ChatResponse(
+                response=cached_response,
+                sources=cached_sources if show_citations else [],
+                agent_steps=[])
         system_prompt = build_answer_system_prompt(
             agent_name, instructions, user_language=user_language)
         user_prompt = (
@@ -379,6 +491,9 @@ class RAGAgentService:
                 storage_service.increment_questions()
                 storage_service.log_activity("chat", f"Asked: {question[:50]}...", "Answered")
 
+            _store_cached_answer(
+                cache_key, output_text,
+                sources if show_citations else [])
             return ChatResponse(
                 response=output_text,
                 sources=sources if show_citations else [],
@@ -417,6 +532,7 @@ class RAGAgentService:
         user_language = detect_user_language(question)
         instructions = agent_config.get("instructions") or ""
         agent_name = agent_config.get("name") or "AI Assistant"
+        show_citations = bool(agent_config.get("show_citations"))
         mode = agent_config.get("mode") or "rag"
 
         # Basic greetings / small talk: instant, stream as a single chunk.
@@ -485,6 +601,17 @@ class RAGAgentService:
             return
 
         context_text = "\n\n".join(context_parts)
+        cache_key = _answer_cache_key(
+            agent_id=agent_id, question=question,
+            user_language=user_language,
+            model=agent_config.get("model"),
+            agent_name=agent_name, instructions=instructions,
+            show_citations=show_citations, context_text=context_text,
+            history=history)
+        cached = _get_cached_answer(cache_key)
+        if cached is not None:
+            yield cached[0]
+            return
         system_prompt = build_answer_system_prompt(
             agent_name, instructions, user_language=user_language)
         user_prompt = (
@@ -514,12 +641,18 @@ class RAGAgentService:
                 if not draft or draft == ENGLISH_REFUSAL:
                     yield ROMAN_URDU_REFUSAL
                     return
+                streamed_parts = []
                 async for token in _stream_roman_urdu_translation(
                         llm, draft):
+                    streamed_parts.append(token)
                     yield token
+                _store_cached_answer(cache_key, "".join(streamed_parts))
             else:
+                streamed_parts = []
                 async for token in _stream_cleaned(llm, messages):
+                    streamed_parts.append(token)
                     yield token
+                _store_cached_answer(cache_key, "".join(streamed_parts))
         except Exception as e:
             error_str = str(e)
             if "429" in error_str or "quota" in error_str.lower():

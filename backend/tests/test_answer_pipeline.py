@@ -38,6 +38,9 @@ settings = SimpleNamespace(
     OLLAMA_BASE_URL="http://localhost:11434",
     RETRIEVAL_K=8,
     AGENT_MAX_STEPS=5,
+    ANSWER_CACHE_ENABLED=True,
+    ANSWER_CACHE_TTL_SECONDS=86400,
+    ANSWER_CACHE_MAX_ENTRIES=500,
 )
 config_stub = types.ModuleType("app.config")
 config_stub.settings = settings
@@ -169,6 +172,7 @@ def _assert_translation_brevity(prompt):
 
 
 def _set_tenant_docs():
+    rag_agent.clear_answer_cache()
     tenant_store.docs = [FakeDoc(
         "PushMsgs is a web push notification service.",
         {"agent_id": "agent-1", "document_name": "PushMsgs"},
@@ -362,3 +366,66 @@ def test_full_urdu_script_translation_is_retried():
     assert len(fake.calls) == 2
     assert "previous translation contained Urdu script" in (
         fake.calls[1][1][0].content)
+
+
+def test_repeated_question_uses_answer_cache():
+    _set_tenant_docs()
+    first_fake = FakeLLM("PushMsgs is a web push notification service.")
+    first = asyncio.run(_service_with_fake_llm(first_fake).answer_question(
+        "What is PushMsgs?",
+        agent_config={"name": "Assistant", "model": "qwen2.5:14b"},
+        agent_id="agent-1",
+    ))
+    second_fake = FakeLLM("This must not be generated.")
+    second = asyncio.run(_service_with_fake_llm(second_fake).answer_question(
+        "  what is pushmsgs  ",
+        agent_config={"name": "Assistant", "model": "qwen2.5:14b"},
+        agent_id="agent-1",
+    ))
+    assert first.response == second.response
+    assert len(first_fake.calls) == 1
+    assert second_fake.calls == []
+
+
+def test_changed_context_bypasses_answer_cache():
+    _set_tenant_docs()
+    first_fake = FakeLLM("Old answer.")
+    asyncio.run(_service_with_fake_llm(first_fake).answer_question(
+        "What is PushMsgs?",
+        agent_config={"name": "Assistant", "model": "qwen2.5:14b"},
+        agent_id="agent-1",
+    ))
+    tenant_store.docs = [FakeDoc(
+        "PushMsgs now sends browser notifications.",
+        {"agent_id": "agent-1", "document_name": "PushMsgs"},
+    )]
+    second_fake = FakeLLM("New answer.")
+    second = asyncio.run(_service_with_fake_llm(second_fake).answer_question(
+        "What is PushMsgs?",
+        agent_config={"name": "Assistant", "model": "qwen2.5:14b"},
+        agent_id="agent-1",
+    ))
+    assert second.response == "New answer."
+    assert len(second_fake.calls) == 1
+
+
+def test_repeated_streaming_question_uses_answer_cache():
+    _set_tenant_docs()
+    first_fake = FakeLLM(
+        "unused draft",
+        ["PushMsgs is ", "a web push notification service."],
+    )
+
+    async def collect(service):
+        return [token async for token in service.stream_answer(
+            "What is PushMsgs?",
+            agent_config={"name": "Assistant", "model": "qwen2.5:14b"},
+            agent_id="agent-1",
+        )]
+
+    first = "".join(asyncio.run(collect(_service_with_fake_llm(first_fake))))
+    second_fake = FakeLLM("unused", ["must not stream"])
+    second = "".join(asyncio.run(collect(_service_with_fake_llm(second_fake))))
+    assert first == second == "PushMsgs is a web push notification service."
+    assert len(first_fake.calls) == 1
+    assert second_fake.calls == []
